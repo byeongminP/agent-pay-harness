@@ -158,6 +158,7 @@ services:
       WEBAUTHN_RP_ORIGIN: http://localhost:3000
       WEBAUTHN_ORIGIN: http://localhost:3000
       WEBAUTHN_RP_NAME: Agent Pay Harness
+      RUST_LOG: info,intent=debug,intent::auth=debug
     depends_on:
       postgres:
         condition: service_healthy

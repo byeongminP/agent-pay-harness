@@ -36,3 +36,4 @@ tonic-health.workspace = true
 tracing.workspace = true
 ulid.workspace = true
 webauthn-rs = { version = "=0.6.3", features = ["danger-allow-state-serialisation"] }
+hex.workspace = true

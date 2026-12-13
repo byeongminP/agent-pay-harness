@@ -1892,6 +1892,7 @@ dependencies = [
  "deadpool-postgres",
  "ed25519-dalek",
  "faults",
+ "hex",
  "issuer-sim",
  "issuer-stripe",
  "p256 0.13.2",

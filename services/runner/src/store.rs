@@ -27,13 +27,17 @@ impl StoreClient {
 
     pub async fn sign_cart(&self, planned: &PlannedCart) -> Result<SignedCart, RunnerError> {
         let url = join(&self.base, "/v1/carts");
+        // Store `SignRequest` takes `promo_code` (QUESTIONS / chunk B). Sending
+        // the priced `promo` object is ignored by serde and drops PIZZA10.
         let payload = serde_json::json!({
             "merchant_id": planned.merchant_id,
-            "items": planned.body.items,
-            "tax_cents": planned.body.tax_cents,
-            "promo": planned.body.promo,
-            "total_cents": planned.body.total_cents,
-            "currency": planned.body.currency.as_str(),
+            "items": planned.body.items.iter().map(|item| {
+                serde_json::json!({
+                    "name": item.name,
+                    "qty": item.qty,
+                })
+            }).collect::<Vec<_>>(),
+            "promo_code": planned.body.promo.as_ref().map(|promo| promo.code.as_str()),
         });
         let response = self
             .http
