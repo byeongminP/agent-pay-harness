@@ -11,3 +11,13 @@ pub mod faults;
 pub mod http;
 pub mod invariants;
 pub mod passkey;
+
+use std::sync::{Mutex, OnceLock};
+
+/// Compose project is shared; serialize tests that call `Compose::up`.
+pub fn compose_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}

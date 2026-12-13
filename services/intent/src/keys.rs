@@ -12,6 +12,7 @@ pub async fn sync_tonys_key(pool: &deadpool_postgres::Pool, store_http: &str) ->
         .timeout(std::time::Duration::from_secs(3))
         .build()
         .map_err(|err| err.to_string())?;
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(90);
     loop {
         match fetch_tonys(&http, &url).await {
             Ok(key) => {
@@ -29,10 +30,11 @@ pub async fn sync_tonys_key(pool: &deadpool_postgres::Pool, store_http: &str) ->
                 tracing::info!("stored Tony's ed25519 public key");
                 return Ok(());
             }
-            Err(err) => {
+            Err(err) if tokio::time::Instant::now() < deadline => {
                 tracing::warn!(error = %err, "waiting for the store signing key");
                 tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             }
+            Err(err) => return Err(err),
         }
     }
 }

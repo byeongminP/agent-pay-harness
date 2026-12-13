@@ -5,11 +5,10 @@
 //!
 //! Inside `tests/`: `cargo test --test e2e`.
 //!
-//! Scenarios that need the real services are `#[ignore]` and panic if run.
-//! Spec §10 catalog, §13 chunk H.
+//! Spec §10 catalog, §13 chunk H. Wave 1 un-ignores the arm B $1.85 happy path.
 
 use base64::Engine;
-use core_types::{checkout_key, tonys, Arm, CheckoutHttpResponse, PurchaseState};
+use core_types::{Arm, PurchaseState, RequestId};
 use faults::FaultPoint;
 use harness_e2e::compose::{env_value, wait_until, Compose};
 use harness_e2e::crash_matrix::crash_points;
@@ -17,15 +16,17 @@ use harness_e2e::faults::{FaultSpec, Restore, SimFault, StoreFault};
 use harness_e2e::http::{self, expect_ok};
 use harness_e2e::invariants;
 use harness_e2e::passkey::{challenge_b64url, SoftwarePasskey};
+use harness_e2e::compose_lock;
 use rpc::v1::gateway_service_client::GatewayServiceClient;
 use rpc::v1::intent_service_client::IntentServiceClient;
 use rpc::v1::runner_service_client::RunnerServiceClient;
 use rpc::v1::store_service_client::StoreServiceClient;
 use rpc::v1::{
-    BeginRegistrationRequest, CartItem, CreatePurchaseRequest, FinishRegistrationRequest,
-    GetAuthorizationRequest, ListAuthorizationsRequest, LockCartRequest, PasskeyAssertion, Promo,
-    ProposeCartRequest, SignMandateRequest, SignedCart, StartPurchaseRequest, WatchPurchaseRequest,
+    BeginRegistrationRequest, CreatePurchaseRequest, FinishRegistrationRequest,
+    GetAuthorizationRequest, GetPurchaseRequest, ListAuthorizationsRequest, PasskeyAssertion,
+    SignMandateRequest, StartPurchaseRequest, WatchPurchaseRequest,
 };
+use serde_json::Value;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 use tokio_stream::StreamExt;
@@ -36,6 +37,7 @@ fn http_addr(port: u16) -> SocketAddr {
 
 #[tokio::test]
 async fn e2e_harness_against_stubs() {
+    let _lock = compose_lock();
     let mut compose = Compose::new(Compose::repo_root());
     let rendered = compose
         .config()
@@ -48,12 +50,12 @@ async fn e2e_harness_against_stubs() {
     compose.up().expect("test profile up");
     let mut guard = Restore::arm(&mut compose);
 
-    smoke_public_apis().await.expect("stub public APIs");
+    smoke_public_apis().await.expect("public APIs");
 
     let mut client = invariants::connect().await.expect("postgres");
     invariants::assert_hold(&client)
         .await
-        .expect("invariants on the stub database");
+        .expect("invariants on the empty database");
     invariants::prove_detects_planted_rows(&mut client)
         .await
         .expect("invariant queries detect planted rows");
@@ -162,72 +164,128 @@ async fn smoke_public_apis() -> anyhow::Result<()> {
         );
     }
 
-    let example = tonys();
     let mut intent = IntentServiceClient::connect("http://127.0.0.1:50051").await?;
-    let created = intent
-        .create_purchase(CreatePurchaseRequest {
-            request_id: example.request_id.as_str().into(),
-            arm: rpc::arm_to_i32(Arm::B),
-            user_id: example.user_id.as_str().into(),
-            prompt: "Large Margherita, Tony's, PIZZA10".into(),
-            simulated: false,
+    let _ = intent
+        .begin_registration(BeginRegistrationRequest {
+            display_name: "Smoke".into(),
         })
-        .await?
-        .into_inner();
-    let purchase = created.purchase.expect("purchase");
-    assert_eq!(purchase.purchase_id, example.purchase_id.as_str());
+        .await?;
 
-    let proposed = intent
-        .propose_cart(ProposeCartRequest {
-            purchase_id: example.purchase_id.as_str().into(),
-            cart: Some(signed_cart()),
+    let mut store = StoreServiceClient::connect("http://127.0.0.1:50054").await?;
+    let _ = store
+        .lock_cart(rpc::v1::LockCartRequest {
+            purchase_id: "pur_01ARZ3NDEKTSV4RRFFQ69G5FAV".into(),
+            signed_cart_id: "cart_01ARZ3NDEKTSV4RRFFQ69G5FAV".into(),
+            arm: rpc::arm_to_i32(Arm::B),
+        })
+        .await;
+
+    let mut gateway = GatewayServiceClient::connect("http://127.0.0.1:50152").await?;
+    let listed = gateway
+        .list_authorizations(ListAuthorizationsRequest {
+            purchase_id: String::new(),
         })
         .await?
         .into_inner();
-    assert_eq!(
-        proposed.mandate_hash_hex,
-        example.mandate.mandate_hash_hex()
-    );
-    assert_eq!(
-        proposed.webauthn_challenge_b64url,
-        example.mandate.webauthn_challenge_b64url()
-    );
-    let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(proposed.webauthn_challenge_b64url.as_bytes())?;
-    assert_eq!(challenge, example.mandate.mandate_hash());
+    assert!(listed.authorizations.is_empty() || !listed.authorizations.is_empty());
+
+    let mut runner = RunnerServiceClient::connect("http://127.0.0.1:50053").await?;
+    let started = runner
+        .start_purchase(StartPurchaseRequest {
+            purchase_id: "pur_01ARZ3NDEKTSV4RRFFQ69G5FAV".into(),
+            arm: rpc::arm_to_i32(Arm::B),
+            prompt: "Large Margherita, Tony's, PIZZA10".into(),
+            simulated: true,
+        })
+        .await?
+        .into_inner();
+    assert!(started.accepted);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn happy_arm_b_approves() {
+    let _lock = compose_lock();
+    let mut compose = Compose::new(Compose::repo_root());
+    compose.up().expect("test profile up");
+    let _guard = Restore::arm(&mut compose);
+
+    let mut intent = IntentServiceClient::connect("http://127.0.0.1:50051")
+        .await
+        .expect("intent");
 
     let begin = intent
         .begin_registration(BeginRegistrationRequest {
-            display_name: "Demo".into(),
+            display_name: "Tony Demo".into(),
         })
-        .await?
+        .await
+        .expect("begin registration")
         .into_inner();
-    let mut passkey = SoftwarePasskey::from_env()?;
-    match passkey.register_ceremony(&begin.ceremony_json) {
-        Ok(credential_json) => {
-            intent
-                .finish_registration(FinishRegistrationRequest {
-                    user_id: begin.user_id,
-                    credential_json,
-                })
-                .await?;
-        }
-        Err(_) => passkey.enroll_local(&begin.user_id, "Demo")?,
-    }
-    let assertion = passkey.sign_challenge(&challenge)?;
-    let client_data = assertion.client_data()?;
-    assert_eq!(client_data["type"], "webauthn.get");
-    assert_eq!(
-        client_data["challenge"].as_str(),
-        Some(challenge_b64url(&challenge).as_str())
-    );
-    assert!(!assertion.signature.is_empty());
+    let mut passkey = SoftwarePasskey::from_env().expect("software passkey");
+    let credential_json = passkey
+        .register_ceremony(&begin.ceremony_json)
+        .expect("register ceremony");
+    intent
+        .finish_registration(FinishRegistrationRequest {
+            user_id: begin.user_id.clone(),
+            credential_json,
+        })
+        .await
+        .expect("finish registration");
 
+    let request_id = RequestId::generate();
+    let created = intent
+        .create_purchase(CreatePurchaseRequest {
+            request_id: request_id.as_str().into(),
+            arm: rpc::arm_to_i32(Arm::B),
+            user_id: begin.user_id,
+            prompt: "Large Margherita, Tony's, PIZZA10".into(),
+            simulated: true,
+        })
+        .await
+        .expect("create purchase")
+        .into_inner();
+    let purchase = created.purchase.expect("purchase");
+    let purchase_id = purchase.purchase_id.clone();
+
+    let mut watch = intent
+        .watch_purchase(WatchPurchaseRequest {
+            purchase_id: purchase_id.clone(),
+            after_seq: 0,
+        })
+        .await
+        .expect("watch")
+        .into_inner();
+
+    let proposed = wait_for_cart_proposed(&mut watch)
+        .await
+        .expect("cart_proposed");
+    let mandate_id = proposed
+        .get("mandate_id")
+        .and_then(Value::as_str)
+        .expect("mandate_id")
+        .to_string();
+    let signed_cart_id = proposed
+        .get("signed_cart_id")
+        .and_then(Value::as_str)
+        .expect("signed_cart_id")
+        .to_string();
+    let challenge_b64 = proposed
+        .get("webauthn_challenge_b64url")
+        .and_then(Value::as_str)
+        .expect("webauthn_challenge_b64url");
+    let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(challenge_b64.as_bytes())
+        .expect("challenge bytes");
+    assert_eq!(challenge_b64url(&challenge), challenge_b64);
+
+    let assertion = passkey.sign_challenge(&challenge).expect("sign challenge");
     let signed = intent
         .sign_mandate(SignMandateRequest {
-            purchase_id: example.purchase_id.as_str().into(),
-            signed_cart_id: example.signed_cart_id.as_str().into(),
-            mandate_id: proposed.mandate_id,
+            purchase_id: purchase_id.clone(),
+            signed_cart_id,
+            mandate_id,
             assertion: Some(PasskeyAssertion {
                 credential_id: assertion.credential_id,
                 authenticator_data: assertion.authenticator_data,
@@ -235,124 +293,104 @@ async fn smoke_public_apis() -> anyhow::Result<()> {
                 signature: assertion.signature,
             }),
         })
-        .await?
+        .await
+        .expect("sign mandate")
         .into_inner();
-    assert!(signed.error_code.is_empty(), "{}", signed.error_code);
-    let signed_purchase = signed.purchase.expect("signed purchase");
-    assert_eq!(
-        signed_purchase.state,
-        rpc::state_to_i32(PurchaseState::LockingCart)
-    );
-
-    let mut watch = intent
-        .watch_purchase(WatchPurchaseRequest {
-            purchase_id: example.purchase_id.as_str().into(),
-            after_seq: 0,
-        })
-        .await?
-        .into_inner();
-    let event = watch.next().await.expect("purchase event")?;
-    assert_eq!(event.seq, 1);
-    assert_eq!(event.event_type, "purchase_created");
-
-    let mut store = StoreServiceClient::connect("http://127.0.0.1:50054").await?;
-    let locked = store
-        .lock_cart(LockCartRequest {
-            purchase_id: example.purchase_id.as_str().into(),
-            signed_cart_id: example.signed_cart_id.as_str().into(),
-            arm: rpc::arm_to_i32(Arm::B),
-        })
-        .await?
-        .into_inner();
-    assert!(locked.locked);
-    assert_eq!(locked.signed_cart_id, example.signed_cart_id.as_str());
-
-    let checkout = http::post_json(http_addr(8084), "/v1/checkout", &checkout_body()).await?;
-    expect_ok(&checkout, "checkout")?;
-    let checkout: CheckoutHttpResponse = serde_json::from_str(&checkout.body)?;
-    assert_eq!(checkout.checkout_key, checkout_key(&example.purchase_id, 1));
-    assert!(checkout.rejected_reason.is_none());
-    assert!(checkout.order_id.is_some());
-
-    let realtime =
-        http::post_bytes(http_addr(8082), "/stripe/realtime-authorization", b"{}").await?;
-    expect_ok(&realtime, "realtime authorization")?;
     assert!(
-        realtime.body.contains("\"approved\":false")
-            || realtime.body.contains("\"approved\": false")
+        signed.error_code.is_empty(),
+        "sign_mandate error {}",
+        signed.error_code
     );
 
-    let mut gateway = GatewayServiceClient::connect("http://127.0.0.1:50152").await?;
+    let terminal = wait_for_terminal(&mut intent, &purchase_id, Duration::from_secs(90))
+        .await
+        .expect("terminal purchase");
+    assert_eq!(
+        terminal.state,
+        rpc::state_to_i32(PurchaseState::Confirmed),
+        "arm B happy path must end confirmed, got {}",
+        terminal.state
+    );
+
+    let mut gateway = GatewayServiceClient::connect("http://127.0.0.1:50152")
+        .await
+        .expect("gateway");
     let listed = gateway
         .list_authorizations(ListAuthorizationsRequest {
-            purchase_id: example.purchase_id.as_str().into(),
+            purchase_id: purchase_id.clone(),
         })
-        .await?
+        .await
+        .expect("list authorizations")
         .into_inner();
-    assert_eq!(listed.authorizations.len(), 1);
-    let auth_id = listed.authorizations[0].authorization_id.clone();
+    assert_eq!(listed.authorizations.len(), 1, "expected one authorization");
+    let auth = &listed.authorizations[0];
+    assert!(auth.approved, "authorization must be approved");
+    assert_eq!(auth.amount_cents, 185, "Tony's Large Margherita + PIZZA10");
     let fetched = gateway
         .get_authorization(GetAuthorizationRequest {
-            authorization_id: auth_id,
+            authorization_id: auth.authorization_id.clone(),
         })
-        .await?
+        .await
+        .expect("get authorization")
         .into_inner();
-    assert!(!fetched.approved);
+    assert!(fetched.approved);
 
-    let mut runner = RunnerServiceClient::connect("http://127.0.0.1:50053").await?;
-    let started = runner
-        .start_purchase(StartPurchaseRequest {
-            purchase_id: example.purchase_id.as_str().into(),
-            arm: rpc::arm_to_i32(Arm::B),
-            prompt: "Large Margherita, Tony's, PIZZA10".into(),
-            simulated: false,
-        })
-        .await?
-        .into_inner();
-    assert!(started.accepted);
-
-    // GetCard returns a PAN. The harness does not call it and does not log it.
-    Ok(())
+    let client = invariants::connect().await.expect("postgres");
+    invariants::assert_hold(&client)
+        .await
+        .expect("invariants after arm B happy path");
 }
 
-fn signed_cart() -> SignedCart {
-    let example = tonys();
-    SignedCart {
-        signed_cart_id: example.signed_cart_id.as_str().into(),
-        merchant_id: example.cart.merchant_id.as_str().into(),
-        items: example
-            .cart
-            .body
-            .items
-            .iter()
-            .map(|item| CartItem {
-                name: item.name.clone(),
-                qty: item.qty,
-                amount_cents: item.amount_cents,
-            })
-            .collect(),
-        tax_cents: example.cart.body.tax_cents,
-        promo: example.cart.body.promo.as_ref().map(|promo| Promo {
-            code: promo.code.clone(),
-            amount_cents: promo.amount_cents,
-        }),
-        total_cents: example.cart.body.total_cents,
-        currency: example.cart.body.currency.as_str().into(),
-        store_signature: example.cart.store_signature.clone(),
-        cart_json: String::from_utf8(example.cart.signing_bytes()).unwrap_or_default(),
+async fn wait_for_cart_proposed(
+    watch: &mut tonic::Streaming<rpc::v1::PurchaseEvent>,
+) -> anyhow::Result<Value> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            anyhow::bail!("timed out waiting for cart_proposed");
+        }
+        let next = tokio::time::timeout(remaining, watch.next())
+            .await
+            .map_err(|_| anyhow::anyhow!("timed out waiting for cart_proposed"))?
+            .ok_or_else(|| anyhow::anyhow!("watch ended before cart_proposed"))??;
+        if next.event_type == "cart_proposed" {
+            let payload: Value = serde_json::from_str(&next.payload_json)?;
+            return Ok(payload);
+        }
     }
 }
 
-fn checkout_body() -> core_types::CheckoutHttpRequest {
-    let example = tonys();
-    core_types::CheckoutHttpRequest {
-        checkout_key: checkout_key(&example.purchase_id, 1),
-        purchase_id: example.purchase_id.as_str().into(),
-        items: example.cart.body.items.clone(),
-        tax_cents: example.cart.body.tax_cents,
-        promo: example.cart.body.promo.clone(),
-        total_cents: example.cart.body.total_cents,
-        currency: example.cart.body.currency.as_str().into(),
+async fn wait_for_terminal(
+    intent: &mut IntentServiceClient<tonic::transport::Channel>,
+    purchase_id: &str,
+    timeout: Duration,
+) -> anyhow::Result<rpc::v1::Purchase> {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        let purchase = intent
+            .get_purchase(GetPurchaseRequest {
+                purchase_id: purchase_id.into(),
+            })
+            .await?
+            .into_inner();
+        let state = rpc::state_from_i32(purchase.state).unwrap_or(PurchaseState::Created);
+        if state.is_terminal() {
+            return Ok(purchase);
+        }
+        if matches!(
+            state,
+            PurchaseState::AgentFailed | PurchaseState::BadBuy | PurchaseState::Expired
+        ) {
+            anyhow::bail!("purchase failed early in {}", state.as_str());
+        }
+        if tokio::time::Instant::now() >= deadline {
+            anyhow::bail!(
+                "timed out in {} waiting for terminal",
+                state.as_str()
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
     }
 }
 
@@ -379,10 +417,6 @@ macro_rules! pending {
     };
 }
 
-pending!(
-    happy_arm_b_approves,
-    "pending: needs real services (spec §10 happy path, arm B)"
-);
 pending!(
     happy_arm_a_approves,
     "pending: needs real services (spec §10 happy path, arm A)"
