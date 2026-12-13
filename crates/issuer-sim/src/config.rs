@@ -38,8 +38,8 @@ impl SimFaults {
                 return Err(SimConfigError::DuplicateFault(name.to_string()));
             }
             match name {
-                "lost_approval" => faults.lost_approval = true,
-                "duplicate" => faults.duplicate = true,
+                "lost_approval" | "lose_approval" => faults.lost_approval = true,
+                "duplicate" | "duplicate_webhook" => faults.duplicate = true,
                 "out_of_order" => faults.out_of_order = true,
                 "unavailable" => faults.unavailable = true,
                 other => return Err(SimConfigError::UnknownFault(other.to_string())),
@@ -92,7 +92,7 @@ impl SimIssuerConfig {
             realtime_url: env_or("GATEWAY_REALTIME_URL", DEFAULT_REALTIME_URL),
             webhook_url: env_or("GATEWAY_WEBHOOK_URL", DEFAULT_WEBHOOK_URL),
             webhook_secret: secret,
-            faults: SimFaults::parse(&std::env::var("SIM_FAULTS").unwrap_or_default())?,
+            faults: SimFaults::parse(&faults_from_env())?,
             now_unix,
             realtime_timeout: Duration::from_millis(timeout_ms),
         })
@@ -113,6 +113,15 @@ impl fmt::Debug for SimIssuerConfig {
             .field("now_unix", &self.now_unix)
             .field("realtime_timeout", &self.realtime_timeout)
             .finish()
+    }
+}
+
+/// `SIM_FAULTS` wins. The test profile sets `SIM_FAULT` with the same names
+/// plus `lose_approval` and `duplicate_webhook`.
+fn faults_from_env() -> String {
+    match std::env::var("SIM_FAULTS") {
+        Ok(value) if !value.trim().is_empty() => value,
+        _ => std::env::var("SIM_FAULT").unwrap_or_default(),
     }
 }
 

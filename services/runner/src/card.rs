@@ -35,6 +35,16 @@ impl HeldCard {
     pub fn pan_present(&self) -> bool {
         self.pan.chars().count() >= 12 && !self.cvc.is_empty()
     }
+
+    /// Digits for the checkout body. The caller must not log the result.
+    pub fn pan(&self) -> &str {
+        &self.pan
+    }
+
+    /// Digits for the checkout body. The caller must not log the result.
+    pub fn cvc(&self) -> &str {
+        &self.cvc
+    }
 }
 
 impl Drop for HeldCard {

@@ -9,17 +9,19 @@ use crate::stripe::{self, RealtimeAuth, RealtimeBody};
 use chrono::Utc;
 use core_types::{CardStatus, DecideInput, ReasonCode, GATEWAY_DEADLINE};
 use faults::{Dropped, FaultPoint};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub async fn handle(
     db: &PgPool,
     secret: Option<&str>,
+    tolerance: Duration,
     body: &[u8],
     signature: Option<&str>,
 ) -> HttpReply {
     let started = Instant::now();
     if let Some(secret) = secret {
-        if let Err(err) = stripe::verify(secret, signature, body, Utc::now().timestamp()) {
+        if let Err(err) = stripe::verify(secret, signature, body, Utc::now().timestamp(), tolerance)
+        {
             tracing::warn!(error = ?err, "rejected realtime signature");
             return HttpReply::BadRequest;
         }
@@ -73,7 +75,7 @@ pub async fn handle(
                 &request,
                 &mandate,
                 false,
-                "card_not_active",
+                ReasonCode::CardNotIssued.as_str(),
                 false,
                 started,
             )

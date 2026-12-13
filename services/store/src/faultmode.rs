@@ -23,10 +23,10 @@ impl StoreFault {
             return Ok(Self::Off);
         }
         match raw {
-            "no_receipt" => Ok(Self::NoReceipt),
+            "no_receipt" | "withhold_receipt" => Ok(Self::NoReceipt),
             "wrong_item" => Ok(Self::WrongItem),
-            "duplicate" => Ok(Self::Duplicate),
-            "slow" => Ok(Self::Slow { delay_ms: 3_000 }),
+            "duplicate" | "duplicate_receipt" => Ok(Self::Duplicate),
+            "slow" | "slow_response" => Ok(Self::Slow { delay_ms: 3_000 }),
             other => parse_slow(other),
         }
     }

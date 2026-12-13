@@ -12,6 +12,7 @@ mod html;
 mod http;
 mod keys;
 mod lock;
+mod issuer_charge;
 mod serve;
 mod session;
 mod sign;

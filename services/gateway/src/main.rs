@@ -10,6 +10,7 @@ mod stripe;
 
 use crate::db::PgPool;
 use crate::grpc_api::GatewayRpc;
+use eventlog::PgInbox;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::HeaderMap;
 use axum::routing::{get, post};
@@ -27,7 +28,9 @@ use tonic::transport::Endpoint;
 
 struct App {
     db: PgPool,
+    inbox: PgInbox,
     secret: Option<String>,
+    signature_tolerance: std::time::Duration,
 }
 
 #[tokio::main]
@@ -71,14 +74,30 @@ async fn main() -> ExitCode {
         eprintln!("DATABASE_URL is required");
         return ExitCode::from(1);
     };
-    let db = PgPool::new(database_url);
+    let tolerance = match signature_tolerance() {
+        Ok(tolerance) => tolerance,
+        Err(err) => {
+            eprintln!("{err}");
+            return ExitCode::from(2);
+        }
+    };
+    let db = PgPool::new(database_url.clone());
     if let Err(err) = db.wait_ready().await {
         eprintln!("gateway database: {err}");
         return ExitCode::from(1);
     }
+    let inbox = match PgInbox::connect(&database_url).await {
+        Ok(inbox) => inbox,
+        Err(err) => {
+            eprintln!("gateway inbox: {err}");
+            return ExitCode::from(1);
+        }
+    };
     let app = Arc::new(App {
         db: db.clone(),
+        inbox,
         secret,
+        signature_tolerance: tolerance,
     });
     match serve(addrs, app, db).await {
         Ok(()) => ExitCode::SUCCESS,
@@ -127,7 +146,13 @@ async fn realtime(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> axum::response::Response {
-    realtime::handle(&app.db, app.secret.as_deref(), &body, signature(&headers))
+    realtime::handle(
+        &app.db,
+        app.secret.as_deref(),
+        app.signature_tolerance,
+        &body,
+        signature(&headers),
+    )
         .await
         .into_response()
 }
@@ -137,7 +162,13 @@ async fn webhook(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> axum::response::Response {
-    inbox::handle(&app.db, app.secret.as_deref(), &body, signature(&headers))
+    inbox::handle(
+        &app.inbox,
+        app.secret.as_deref(),
+        app.signature_tolerance,
+        &body,
+        signature(&headers),
+    )
         .await
         .into_response()
 }
@@ -146,6 +177,20 @@ fn signature(headers: &HeaderMap) -> Option<&str> {
     headers
         .get("stripe-signature")
         .and_then(|value| value.to_str().ok())
+}
+
+fn signature_tolerance() -> Result<std::time::Duration, String> {
+    let Ok(raw) = std::env::var("STRIPE_SIGNATURE_TOLERANCE_SECS") else {
+        return Ok(crate::stripe::SIGNATURE_TOLERANCE);
+    };
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok(crate::stripe::SIGNATURE_TOLERANCE);
+    }
+    let secs: u64 = raw
+        .parse()
+        .map_err(|_| "STRIPE_SIGNATURE_TOLERANCE_SECS is not a u64".to_string())?;
+    Ok(std::time::Duration::from_secs(secs))
 }
 
 fn webhook_secret() -> Option<String> {

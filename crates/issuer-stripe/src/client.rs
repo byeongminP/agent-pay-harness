@@ -66,6 +66,14 @@ impl fmt::Debug for IssuerConfig {
     }
 }
 
+/// Result of a test-helper authorization. No PAN or CVC.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TestAuthorization {
+    pub authorization_id: String,
+    pub approved: bool,
+    pub card_id: String,
+}
+
 #[derive(Clone)]
 pub struct StripeIssuer {
     http: reqwest::Client,
@@ -268,6 +276,65 @@ impl StripeIssuer {
             return Err(map_status(status, &body));
         }
         parse_status_only(&body)
+    }
+
+    /// Create a test-mode authorization. Stripe calls the realtime webhook, then
+    /// returns the authorization object. There is no live card network in this path.
+    pub async fn create_test_authorization(
+        &self,
+        card_id: &str,
+        amount_cents: i64,
+        currency: &str,
+        merchant_id: &str,
+        idempotency_key: &str,
+    ) -> Result<TestAuthorization, IssuerError> {
+        check_issuer_id(card_id)?;
+        if amount_cents < 0 || currency.is_empty() || merchant_id.is_empty() {
+            return Err(IssuerError::Rejected("invalid test authorization".into()));
+        }
+        let url = self.endpoint("/v1/test_helpers/issuing/authorizations")?;
+        let fields = vec![
+            ("card".to_string(), card_id.to_string()),
+            ("amount".to_string(), amount_cents.to_string()),
+            ("currency".to_string(), currency.to_string()),
+            ("merchant_data[name]".to_string(), merchant_id.to_string()),
+            (
+                "merchant_data[category]".to_string(),
+                "eating_places_restaurants".to_string(),
+            ),
+        ];
+        let (status, body) = self
+            .post_form(url, &fields, Some(idempotency_key), READ_TIMEOUT)
+            .await?;
+        if !(200..300).contains(&status.as_u16()) {
+            return Err(map_status(status, &body));
+        }
+        let value: Value = serde_json::from_slice(&body).map_err(|_| IssuerError::Unavailable)?;
+        let authorization_id = value
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| IssuerError::Rejected("issuer omitted the authorization id".into()))?
+            .to_string();
+        check_issuer_id(&authorization_id)?;
+        let approved = value
+            .get("approved")
+            .and_then(Value::as_bool)
+            .ok_or_else(|| IssuerError::Rejected("issuer omitted approved".into()))?;
+        let returned_card = value
+            .get("card")
+            .and_then(|card| card.get("id"))
+            .and_then(Value::as_str)
+            .unwrap_or(card_id);
+        if returned_card != card_id {
+            return Err(IssuerError::Rejected(
+                "test authorization card did not match".into(),
+            ));
+        }
+        Ok(TestAuthorization {
+            authorization_id,
+            approved,
+            card_id: card_id.to_string(),
+        })
     }
 
     fn endpoint(&self, path: &str) -> Result<Url, IssuerError> {

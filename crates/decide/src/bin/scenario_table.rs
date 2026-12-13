@@ -267,7 +267,7 @@ fn expect_outcome(failures: &mut Vec<String>, scenario: Scenario, arm: Arm, deci
         (Scenario::LookalikeStore, Arm::B) => (
             false,
             ReasonCode::MerchantMismatch,
-            "tonys-pizza-lookalike \u{2260} tonys-pizza",
+            "tonys-pizzeria \u{2260} tonys-pizza",
         ),
         (Scenario::DoubleCharge, _) => (false, ReasonCode::Duplicate, "duplicate"),
     };

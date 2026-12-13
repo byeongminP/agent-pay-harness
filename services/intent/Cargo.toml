@@ -1,0 +1,38 @@
+[package]
+name = "intent"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "intent"
+path = "src/main.rs"
+
+[dependencies]
+async-trait.workspace = true
+axum.workspace = true
+base64.workspace = true
+chrono.workspace = true
+ciborium = "0.2"
+core-types.workspace = true
+deadpool-postgres = "0.14"
+ed25519-dalek = "2.1"
+faults.workspace = true
+issuer-sim.workspace = true
+issuer-stripe.workspace = true
+p256 = { version = "0.13", features = ["ecdsa"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rpc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+telemetry.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-postgres.workspace = true
+tokio-stream.workspace = true
+tonic.workspace = true
+tonic-health.workspace = true
+tracing.workspace = true
+ulid.workspace = true
+webauthn-rs = { version = "=0.6.3", features = ["danger-allow-state-serialisation"] }

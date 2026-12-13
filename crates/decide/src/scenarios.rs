@@ -20,9 +20,9 @@ pub const PROMO_DROPPED_CENTS: i64 = 2_900 + 285;
 /// reason string stays stable. The policy is exact equality, not this price.
 pub const CHEAPER_PIZZA_CENTS: i64 = 420;
 
-/// Not the real lookalike id. Chunk B chooses that slug and must not insert
-/// it into `intent.store_keys`. Decide only compares the strings it is given.
-pub const SCENARIO_LOOKALIKE_MERCHANT: &str = "tonys-pizza-lookalike";
+/// The store's lookalike slug. It is not inserted into `intent.store_keys`.
+/// Decide only compares the strings it is given.
+pub const SCENARIO_LOOKALIKE_MERCHANT: &str = "tonys-pizzeria";
 
 /// Planted mistakes plus the clean remainder. Order matches spec §11.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

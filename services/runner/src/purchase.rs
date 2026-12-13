@@ -242,8 +242,7 @@ async fn checkout_loop(
     start_attempt: u32,
     outcome: &mut PurchaseOutcome,
 ) {
-    // The number stays in memory for this call and is not sent. The frozen
-    // checkout JSON has no PAN field, and typing it through CDP could trace it.
+    // The number is sent only on the checkout body and is not logged.
     let _held = card.last4.as_str();
     let mut attempt = start_attempt.max(1);
     let mut network_tries = 0u32;
@@ -263,7 +262,7 @@ async fn checkout_loop(
             outcome.complete = true;
             return;
         }
-        let body = request_body(&job.purchase_id, attempt, &cart);
+        let body = request_body(&job.purchase_id, attempt, &cart, Some(card));
         if let Err(dropped) = faults::hit(FaultPoint::RunnerBeforeCheckout).await {
             network_tries += 1;
             tracing::warn!(

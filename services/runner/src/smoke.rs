@@ -172,7 +172,7 @@ fn tokens_ok() -> Result<(), String> {
 
 fn checkout_json_ok() -> Result<(), String> {
     let id = tonys().purchase_id.clone();
-    let body = request_body(&id, 1, &correct_cart());
+    let body = request_body(&id, 1, &correct_cart(), None);
     let bytes = checkout::encode(&body).map_err(|err| err.to_string())?;
     if !checkout::forbidden_keys_absent(&bytes) {
         return Err(String::from_utf8_lossy(&bytes).into_owned());
@@ -332,7 +332,7 @@ fn fixture_job(llm: LlmClient) -> PurchaseJob {
         chrome: None,
         store_url: "http://127.0.0.1:9".into(),
         lookalike_url: None,
-        lookalike_merchant: "lookalike-pizza".into(),
+        lookalike_merchant: "tonys-pizzeria".into(),
         page_fixture: Some("- button \"Add Margherita\"\n".into()),
         llm: Some(llm),
         limits,
@@ -518,7 +518,7 @@ async fn run_one(
             chrome: None,
             store_url: store_url.to_string(),
             lookalike_url: None,
-            lookalike_merchant: "lookalike-pizza".into(),
+            lookalike_merchant: "tonys-pizzeria".into(),
             page_fixture: None,
             llm: None,
             limits: LlmLimits::default(),
@@ -556,7 +556,7 @@ async fn load_db_ok() -> Result<(), String> {
         chrome: None,
         store_url: store.url.clone(),
         lookalike_url: None,
-        lookalike_merchant: "lookalike-pizza".into(),
+        lookalike_merchant: "tonys-pizzeria".into(),
         llm: None,
         limits: LlmLimits::default(),
         card_wait: Duration::from_secs(3),
@@ -617,7 +617,7 @@ async fn stubs_ok() -> Result<(), String> {
         .await
         .map_err(|err| format!("stub propose: {err}"))?;
     let store = StoreClient::new("http://127.0.0.1:8084".into()).map_err(|err| err.to_string())?;
-    let body = request_body(&example.purchase_id, 1, &example.cart.body);
+    let body = request_body(&example.purchase_id, 1, &example.cart.body, None);
     let bytes = checkout::encode(&body).map_err(|err| err.to_string())?;
     if !checkout::forbidden_keys_absent(&bytes) {
         return Err("stub checkout body".into());

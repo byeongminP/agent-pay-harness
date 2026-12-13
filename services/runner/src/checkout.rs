@@ -13,7 +13,17 @@ pub fn request_body(
     purchase_id: &PurchaseId,
     attempt_no: u32,
     cart: &CartBody,
+    card: Option<&crate::card::HeldCard>,
 ) -> CheckoutHttpRequest {
+    let (card_number, card_cvc, card_exp_month, card_exp_year) = match card {
+        Some(card) => (
+            card.pan().to_string(),
+            card.cvc().to_string(),
+            card.exp_month,
+            card.exp_year,
+        ),
+        None => (String::new(), String::new(), 0, 0),
+    };
     CheckoutHttpRequest {
         checkout_key: checkout_key(purchase_id, attempt_no),
         purchase_id: purchase_id.as_str().to_string(),
@@ -22,6 +32,10 @@ pub fn request_body(
         promo: cart.promo.clone(),
         total_cents: cart.total_cents,
         currency: cart.currency.as_str().to_string(),
+        card_number,
+        card_cvc,
+        card_exp_month,
+        card_exp_year,
     }
 }
 

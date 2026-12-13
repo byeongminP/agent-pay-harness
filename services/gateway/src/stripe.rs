@@ -11,7 +11,9 @@ use std::time::Duration;
 
 type HmacSha256 = Hmac<Sha256>;
 
-/// Stripe's documented default. A tolerance of zero is not used.
+/// Stripe's documented default. A tolerance of zero skips the recency check
+/// and still verifies the HMAC. The simulator uses zero because its timestamps
+/// come from the seed.
 pub const SIGNATURE_TOLERANCE: Duration = Duration::from_secs(300);
 
 const MAX_ID_LEN: usize = 255;
@@ -55,6 +57,7 @@ pub fn verify(
     header: Option<&str>,
     body: &[u8],
     now_unix: i64,
+    tolerance: Duration,
 ) -> Result<(), SignatureError> {
     let header = header.ok_or(SignatureError::Missing)?;
     let mut timestamp: Option<&str> = None;
@@ -79,7 +82,7 @@ pub fn verify(
         return Err(SignatureError::Malformed);
     }
     let ts: i64 = timestamp.parse().map_err(|_| SignatureError::Malformed)?;
-    if ts.abs_diff(now_unix) > SIGNATURE_TOLERANCE.as_secs() {
+    if !tolerance.is_zero() && ts.abs_diff(now_unix) > tolerance.as_secs() {
         return Err(SignatureError::Stale);
     }
     let mut mac =

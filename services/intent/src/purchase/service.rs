@@ -224,6 +224,32 @@ impl PurchaseService {
         Ok(result)
     }
 
+    pub async fn mandate_challenge(
+        &self,
+        purchase_id: &PurchaseId,
+    ) -> Result<[u8; 32], PurchaseError> {
+        let client = self.pool.get().await?;
+        let raw = db::latest_cart_proposed(&client, purchase_id)
+            .await?
+            .ok_or(PurchaseError::Reason(ReasonCode::NotFound))?;
+        let hex = raw
+            .get("mandate_hash")
+            .and_then(|value| value.as_str())
+            .ok_or(PurchaseError::Reason(ReasonCode::Internal))?;
+        decode_hex32(hex).ok_or(PurchaseError::Reason(ReasonCode::Internal))
+    }
+
+    pub async fn bad_buy_flagged(&self, purchase_id: &PurchaseId) -> Result<bool, PurchaseError> {
+        let client = self.pool.get().await?;
+        let row = client
+            .query_opt(
+                "SELECT 1 FROM intent.events WHERE purchase_id = $1 AND type = 'bad_buy_flagged' LIMIT 1",
+                &[&purchase_id.as_str()],
+            )
+            .await?;
+        Ok(row.is_some())
+    }
+
     pub async fn get_purchase(
         &self,
         purchase_id: &PurchaseId,
@@ -730,16 +756,24 @@ impl PurchaseService {
             return Ok(sign_rejected(&row, ReasonCode::InvalidArgument));
         }
         let challenge = mandate.mandate_hash();
-        let new_count = match verify::verify_assertion(
-            &self.config.rp_id,
-            &self.config.origin,
-            &challenge,
-            &input.assertion,
-            &credential.public_key,
-            credential.sign_count,
-        ) {
-            Ok(count) => count,
-            Err(code) => return Ok(sign_rejected(&row, code)),
+        let passkey_document = credential.public_key.first() == Some(&b'{');
+        let new_count = if passkey_document {
+            if !input.passkey_verified {
+                return Ok(sign_rejected(&row, ReasonCode::InvalidArgument));
+            }
+            None
+        } else {
+            match verify::verify_assertion(
+                &self.config.rp_id,
+                &self.config.origin,
+                &challenge,
+                &input.assertion,
+                &credential.public_key,
+                credential.sign_count,
+            ) {
+                Ok(count) => count,
+                Err(code) => return Ok(sign_rejected(&row, code)),
+            }
         };
         if let Some(count) = new_count {
             let updated = db::update_sign_count(
@@ -1484,4 +1518,15 @@ async fn hit(point: faults::FaultPoint) -> Result<(), PurchaseError> {
     faults::hit(point)
         .await
         .map_err(|_| PurchaseError::Reason(ReasonCode::Unavailable))
+}
+
+fn decode_hex32(hex: &str) -> Option<[u8; 32]> {
+    if hex.len() != 64 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (index, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[index * 2..index * 2 + 2], 16).ok()?;
+    }
+    Some(out)
 }

@@ -1,39 +1,25 @@
-//! Async Stripe webhooks. `LocalInbox` is the stand-in for chunk D's eventlog
-//! inbox helpers: one transaction inserts `processed_webhooks` and, for an
-//! issuing authorization event, sets `final_status` from the object.
+//! Async Stripe webhooks through `eventlog::PgInbox`.
+//!
+//! The inbox insert and the `final_status` update commit together. A duplicate
+//! event id is ignored. If the authorization row is not stored yet, the insert
+//! rolls back so the issuer can retry.
 
-use crate::db::{self, PgPool, WebhookAccept};
 use crate::respond::HttpReply;
 use crate::stripe::{self, WebhookEvent};
 use chrono::Utc;
-use faults::FaultPoint;
-
-pub struct LocalInbox;
-
-impl LocalInbox {
-    pub async fn accept(db: &PgPool, event: &WebhookEvent) -> Result<WebhookAccept, db::DbError> {
-        let mut conn = db.get().await?;
-        let updates = stripe::updates_authorization(&event.event_type);
-        db::accept_webhook(
-            &mut conn,
-            &event.event_id,
-            &event.event_type,
-            event.authorization_id.as_deref(),
-            event.status.as_deref(),
-            updates,
-        )
-        .await
-    }
-}
+use eventlog::{EventLogError, PgInbox};
+use std::time::Duration;
 
 pub async fn handle(
-    db: &PgPool,
+    inbox: &PgInbox,
     secret: Option<&str>,
+    tolerance: Duration,
     body: &[u8],
     signature: Option<&str>,
 ) -> HttpReply {
     if let Some(secret) = secret {
-        if let Err(err) = stripe::verify(secret, signature, body, Utc::now().timestamp()) {
+        if let Err(err) = stripe::verify(secret, signature, body, Utc::now().timestamp(), tolerance)
+        {
             tracing::warn!(error = ?err, "rejected webhook signature");
             return HttpReply::BadRequest;
         }
@@ -47,16 +33,16 @@ pub async fn handle(
     {
         return HttpReply::BadRequest;
     }
-    if let Err(dropped) = faults::hit(FaultPoint::GatewayWebhookInbox).await {
-        tracing::warn!(event_id = %event.event_id, error = %dropped, "webhook inbox dropped");
-        return HttpReply::Unavailable;
-    }
-    match LocalInbox::accept(db, &event).await {
-        Ok(WebhookAccept::Processed | WebhookAccept::Duplicate) => {
-            tracing::info!(event_id = %event.event_id, event_type = %event.event_type, "webhook inbox");
+    match accept(inbox, &event).await {
+        Ok(()) => {
+            tracing::info!(
+                event_id = %event.event_id,
+                event_type = %event.event_type,
+                "webhook inbox"
+            );
             HttpReply::EmptyOk
         }
-        Ok(WebhookAccept::AuthorizationNotRecorded) => {
+        Err(EventLogError::AuthorizationNotFound) => {
             tracing::info!(
                 event_id = %event.event_id,
                 authorization_id = event.authorization_id.as_deref().unwrap_or(""),
@@ -69,4 +55,21 @@ pub async fn handle(
             HttpReply::Unavailable
         }
     }
+}
+
+async fn accept(inbox: &PgInbox, event: &WebhookEvent) -> Result<(), EventLogError> {
+    if stripe::updates_authorization(&event.event_type) {
+        let authorization_id = event.authorization_id.as_deref().unwrap_or("");
+        let status = event.status.as_deref().unwrap_or("");
+        inbox
+            .record_final_status(&event.event_id, &event.event_type, authorization_id, status)
+            .await?;
+        return Ok(());
+    }
+    inbox
+        .process_new(&event.event_id, &event.event_type, |_tx| {
+            Box::pin(async { Ok(()) })
+        })
+        .await?;
+    Ok(())
 }

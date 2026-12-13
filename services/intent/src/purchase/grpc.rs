@@ -60,6 +60,7 @@ pub fn parse_sign(request: &SignMandateRequest) -> Result<SignMandate, PurchaseE
             client_data_json: assertion.client_data_json.to_vec(),
             signature: assertion.signature.to_vec(),
         },
+        passkey_verified: false,
     })
 }
 

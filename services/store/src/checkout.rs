@@ -2,6 +2,7 @@ use crate::app::App;
 use crate::db::{NewOrder, OrderPayload, OrderRow};
 use crate::error::AppError;
 use crate::faultmode::StoreFault;
+use crate::issuer_charge;
 use crate::sign;
 use core_types::{
     checkout_key, Arm, CartBody, CheckoutHttpRequest, CheckoutHttpResponse, Currency, MerchantId,
@@ -38,6 +39,7 @@ pub fn request_from_priced(
         promo: body.promo.clone(),
         total_cents: body.total_cents,
         currency: body.currency.as_str().to_string(),
+        ..CheckoutHttpRequest::default()
     }
 }
 
@@ -106,6 +108,27 @@ async fn charge(
     if let Some(existing) = app.db.order_by_key(&request.checkout_key).await? {
         return to_wire(&existing).await;
     }
+    if let Some(url) = app.charge_url.clone() {
+        let decision = issuer_charge::charge(
+            app,
+            &url,
+            request,
+            merchant,
+            submitted.total_cents,
+            submitted.currency.as_str(),
+        )
+        .await?;
+        if !decision.approved {
+            tracing::info!(
+                purchase_id = purchase.as_str(),
+                attempt,
+                rejected_reason = %decision.reason,
+                "issuer declined the charge"
+            );
+            let row = store_rejection_text(app, request, purchase, &decision.reason).await?;
+            return to_wire(&row).await;
+        }
+    }
     let order_id = OrderId::generate();
     let plan = receipt_plan(app.fault, submitted)?;
     let (receipt_json, receipt_sig) = if plan.withhold {
@@ -154,6 +177,37 @@ async fn store_rejection(
         purchase_id: purchase.as_str().to_string(),
         total_cents: request.total_cents,
         rejected_reason: Some(reason.as_str().to_string()),
+        payload: OrderPayload {
+            items: request.items.clone(),
+            tax_cents: request.tax_cents,
+            promo: request.promo.clone(),
+            currency: request.currency.clone(),
+            merchant_id: None,
+            receipt_canonical_json: None,
+            store_signature: None,
+            duplicate: false,
+            delay_ms: None,
+        },
+    };
+    app.db.insert_order(&new).await
+}
+
+async fn store_rejection_text(
+    app: &App,
+    request: &CheckoutHttpRequest,
+    purchase: &PurchaseId,
+    reason: &str,
+) -> Result<OrderRow, AppError> {
+    let reason = reason.trim();
+    if reason.is_empty() || reason.len() > 200 {
+        return Err(AppError::internal("issuer decline reason is empty or too long"));
+    }
+    let new = NewOrder {
+        checkout_key: request.checkout_key.clone(),
+        order_id: None,
+        purchase_id: purchase.as_str().to_string(),
+        total_cents: request.total_cents,
+        rejected_reason: Some(reason.to_string()),
         payload: OrderPayload {
             items: request.items.clone(),
             tax_cents: request.tax_cents,

@@ -96,6 +96,9 @@ pub struct SignMandate {
     pub signed_cart_id: core_types::SignedCartId,
     pub mandate_id: core_types::MandateId,
     pub assertion: Assertion,
+    /// Set only after `auth.verify_mandate_assertion` accepted this assertion.
+    /// Required when `passkey_credentials.public_key` is a webauthn-rs document.
+    pub passkey_verified: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -204,6 +207,10 @@ impl PurchaseConfig {
             }
         }
         if let Ok(origin) = std::env::var("WEBAUTHN_ORIGIN") {
+            if !origin.trim().is_empty() {
+                config.origin = origin;
+            }
+        } else if let Ok(origin) = std::env::var("WEBAUTHN_RP_ORIGIN") {
             if !origin.trim().is_empty() {
                 config.origin = origin;
             }

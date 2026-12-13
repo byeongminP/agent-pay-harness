@@ -14,7 +14,8 @@ mod client;
 mod webhook;
 
 pub use client::{
-    cardholder_idempotency_key, IssuerConfig, StripeIssuer, CARDHOLDER_ADDRESS_LINE1,
+    cardholder_idempotency_key, IssuerConfig, StripeIssuer, TestAuthorization,
+    CARDHOLDER_ADDRESS_LINE1,
     CARDHOLDER_CITY, CARDHOLDER_COUNTRY, CARDHOLDER_DOB_DAY, CARDHOLDER_DOB_MONTH,
     CARDHOLDER_DOB_YEAR, CARDHOLDER_EMAIL, CARDHOLDER_PHONE, CARDHOLDER_POSTAL, CARDHOLDER_STATE,
     DEFAULT_API_BASE, STRIPE_API_VERSION,

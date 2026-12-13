@@ -3,14 +3,14 @@ resolver = "2"
 members = [
     "crates/core-types",
     "crates/decide",
+    "crates/eventlog",
     "crates/faults",
+    "crates/issuer-sim",
     "crates/issuer-stripe",
     "crates/rpc",
     "crates/telemetry",
     "services/gateway",
-    "stubs",
-    "crates/issuer-sim",
-    "crates/eventlog",
+    "services/intent",
     "services/runner",
 ]
 
@@ -45,6 +45,10 @@ tracing-opentelemetry = "0.28"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 ulid = "1"
 core-types = { path = "crates/core-types" }
+decide = { path = "crates/decide" }
+eventlog = { path = "crates/eventlog" }
 faults = { path = "crates/faults" }
+issuer-sim = { path = "crates/issuer-sim" }
+issuer-stripe = { path = "crates/issuer-stripe" }
 rpc = { path = "crates/rpc" }
 telemetry = { path = "crates/telemetry" }
