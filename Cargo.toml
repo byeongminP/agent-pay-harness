@@ -8,6 +8,7 @@ members = [
     "crates/rpc",
     "crates/telemetry",
     "stubs",
+    "crates/issuer-sim",
 ]
 
 [workspace.package]
