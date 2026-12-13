@@ -177,7 +177,9 @@ impl SoftwarePasskey {
                     id: credential_id.into(),
                     transports: None,
                 }],
-                user_verification: UserVerificationPolicy::Preferred,
+                // Must be Required: SoftPasskey only sets the UV flag when the
+                // ceremony asks for it, and intent's verifier requires UV.
+                user_verification: UserVerificationPolicy::Required,
                 hints: None,
                 extensions: None,
             },
