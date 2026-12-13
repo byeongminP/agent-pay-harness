@@ -1,0 +1,83 @@
+import type { Arm } from "./events";
+
+export type Dot = "a" | "g" | "r" | "gray";
+
+export type PurchaseCard = {
+  id: string;
+  title: string;
+  amount: string;
+  status: string;
+  tone: Dot;
+  outline?: "blk" | "bad";
+};
+
+export type CartLine = { label: string; amount: string };
+
+export type ChatNode =
+  | { kind: "user"; text: string }
+  | { kind: "bub"; text: string }
+  | { kind: "pill"; tone: "dark" | "amb" | "plain" | "gray"; text: string; dot?: Dot }
+  | {
+      kind: "cart";
+      merchant: string;
+      signed: boolean;
+      lines: CartLine[];
+      total: string;
+      approve: boolean;
+    }
+  | {
+      kind: "card";
+      tone: "amb" | "red" | "grn" | "gray";
+      title: string;
+      tag?: string;
+      sub?: { text: string; dot?: Dot };
+    };
+
+export type ScenarioRow = {
+  id: string;
+  name: string;
+  unprotected: string;
+  protected: string;
+};
+
+export type LoadSnapshot = {
+  phase: "running" | "done";
+  unprotectedBad: string;
+  protectedBad: string;
+  unprotectedMeta: string;
+  protectedMeta: string;
+  rows: ScenarioRow[];
+  runsLabel?: string;
+};
+
+export type FailureLog = {
+  time: string;
+  summary: string;
+  armLabel: string;
+  run: string;
+  simulated: boolean;
+  prompt: string;
+  explanation: string;
+  approved?: string;
+  blocked?: string;
+};
+
+export type ScreenModel = {
+  arm: Arm;
+  purchasesOpen: boolean;
+  infoOpen: boolean;
+  view: "chat" | "load";
+  phone: boolean;
+  showExample: boolean;
+  purchases: PurchaseCard[];
+  chat: ChatNode[];
+  load: LoadSnapshot;
+  logScenario: string | null;
+  openFailure: number | null;
+  challenge: string | null;
+  mandateId: string | null;
+  signedCartId: string | null;
+  purchaseId: string | null;
+  notice: string | null;
+  loadNotice: string | null;
+};

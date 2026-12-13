@@ -1,0 +1,23 @@
+import { GrpcError, startLoadRun } from "@/lib/grpc";
+import { ulid } from "@/lib/ulid";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export async function POST(request: Request) {
+  let body: { runs?: number; seed?: number | string } = {};
+  try {
+    body = (await request.json()) as typeof body;
+  } catch {
+    body = {};
+  }
+  const runs = body.runs === 100 || body.runs === 1000 || body.runs === 10000 ? body.runs : 10000;
+  const seed = String(body.seed ?? 1);
+  try {
+    const started = await startLoadRun({ runId: `run_${ulid()}`, seed, runs });
+    return Response.json({ runId: started.runId, accepted: started.accepted, runs });
+  } catch (err) {
+    if (err instanceof GrpcError) return Response.json({ error: "unavailable" }, { status: 503 });
+    return Response.json({ error: "unavailable" }, { status: 503 });
+  }
+}
