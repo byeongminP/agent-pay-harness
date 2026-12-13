@@ -498,6 +498,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "gateway"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "core-types",
+ "faults",
+ "hex",
+ "hmac 0.12.1",
+ "rpc",
+ "serde_json",
+ "sha2 0.10.9",
+ "telemetry",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-postgres",
+ "tonic",
+ "tonic-health",
+ "tracing",
+]
+
+[[package]]
 name = "generic-array"
 version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
