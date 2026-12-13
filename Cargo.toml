@@ -5,6 +5,7 @@ members = [
     "crates/faults",
     "crates/rpc",
     "crates/telemetry",
+    "services/runner",
     "stubs",
 ]
 
