@@ -9,6 +9,7 @@ members = [
     "crates/telemetry",
     "stubs",
     "crates/issuer-sim",
+    "crates/eventlog",
 ]
 
 [workspace.package]
