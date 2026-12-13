@@ -1,0 +1,35 @@
+[package]
+name = "stubs"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "intent"
+path = "src/bin/intent.rs"
+
+[[bin]]
+name = "gateway"
+path = "src/bin/gateway.rs"
+
+[[bin]]
+name = "runner"
+path = "src/bin/runner.rs"
+
+[[bin]]
+name = "store"
+path = "src/bin/store.rs"
+
+[dependencies]
+axum.workspace = true
+core-types.workspace = true
+faults.workspace = true
+rpc.workspace = true
+serde_json.workspace = true
+telemetry.workspace = true
+tokio.workspace = true
+tokio-postgres.workspace = true
+tokio-stream.workspace = true
+tonic.workspace = true
+tonic-health.workspace = true
+tracing.workspace = true

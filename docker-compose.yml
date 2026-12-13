@@ -1,0 +1,168 @@
+name: agent-pay-harness
+
+networks:
+  harness:
+    driver: bridge
+
+volumes:
+  pgdata:
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: dev_postgres
+      POSTGRES_DB: harness
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./migrations:/docker-entrypoint-initdb.d:ro
+    networks: [harness]
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d harness"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  otel-collector:
+    image: otel/opentelemetry-collector:0.115.0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./deploy/otel-collector.yaml:/etc/otelcol/config.yaml:ro
+    networks: [harness]
+
+  intent:
+    build:
+      context: .
+      dockerfile: stubs/Dockerfile
+    command: ["intent"]
+    init: true
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://intent_app:dev_intent@postgres:5432/harness
+      GRPC_ADDR: 0.0.0.0:50051
+      HTTP_ADDR: 0.0.0.0:8081
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_SERVICE_NAME: intent
+      STRIPE_API_KEY: ""
+      ISSUER: sim
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [harness]
+    ports:
+      - "127.0.0.1:50051:50051"
+      - "127.0.0.1:8081:8081"
+    healthcheck:
+      test: ["CMD", "intent", "--healthcheck"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  gateway:
+    build:
+      context: .
+      dockerfile: stubs/Dockerfile
+    command: ["gateway"]
+    init: true
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://gateway_app:dev_gateway@postgres:5432/harness
+      GRPC_ADDR: 0.0.0.0:50052
+      HTTP_ADDR: 0.0.0.0:8082
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_SERVICE_NAME: gateway
+      STRIPE_WEBHOOK_SECRET: ""
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [harness]
+    ports:
+      # Host TCP 50052 is often already taken. The process still listens on 50052
+      # inside the compose network; 50152 is only the host mapping.
+      - "127.0.0.1:50152:50052"
+      - "127.0.0.1:8082:8082"
+    healthcheck:
+      test: ["CMD", "gateway", "--healthcheck"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  runner:
+    build:
+      context: .
+      dockerfile: stubs/Dockerfile
+    command: ["runner"]
+    init: true
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://runner_app:dev_runner@postgres:5432/harness
+      GRPC_ADDR: 0.0.0.0:50053
+      HTTP_ADDR: 0.0.0.0:8083
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_SERVICE_NAME: runner
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [harness]
+    ports:
+      - "127.0.0.1:50053:50053"
+      - "127.0.0.1:8083:8083"
+    healthcheck:
+      test: ["CMD", "runner", "--healthcheck"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  store:
+    build:
+      context: .
+      dockerfile: stubs/Dockerfile
+    command: ["store"]
+    init: true
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://store_app:dev_store@postgres:5432/harness
+      GRPC_ADDR: 0.0.0.0:50054
+      HTTP_ADDR: 0.0.0.0:8084
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_SERVICE_NAME: store
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [harness]
+    ports:
+      - "127.0.0.1:50054:50054"
+      - "127.0.0.1:8084:8084"
+    healthcheck:
+      test: ["CMD", "store", "--healthcheck"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  web:
+    build:
+      context: ./web
+    init: true
+    restart: unless-stopped
+    networks: [harness]
+    ports:
+      - "127.0.0.1:3000:3000"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 20s

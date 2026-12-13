@@ -1,0 +1,15 @@
+[package]
+name = "rpc"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytes.workspace = true
+core-types.workspace = true
+prost.workspace = true
+tonic.workspace = true
+
+[build-dependencies]
+protoc-bin-vendored = "3"
+tonic-build.workspace = true
