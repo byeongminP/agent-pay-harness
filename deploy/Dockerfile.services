@@ -8,7 +8,9 @@ COPY services ./services
 # Workspace binaries (store is its own Cargo workspace under services/store).
 RUN cargo build --locked -p intent -p gateway -p runner \
     && mkdir -p /out \
-    && cp target/debug/intent target/debug/gateway target/debug/runner /out/
+    && cp target/debug/intent /out/intent \
+    && cp target/debug/harness-gateway /out/gateway \
+    && cp target/debug/harness-runner /out/runner
 WORKDIR /src/services/store
 RUN cargo build --locked \
     && cp target/debug/store /out/store
