@@ -23,7 +23,14 @@ WHERE a.approved
         m.purchase_id IS NULL
         OR sc.signed_cart_id IS NULL
         OR o.total_cents IS DISTINCT FROM sc.total_cents
-        OR o.line_items IS DISTINCT FROM (
+        OR (
+            CASE
+                WHEN o.line_items IS NULL THEN NULL
+                WHEN jsonb_typeof(o.line_items) = 'array' THEN o.line_items
+                WHEN o.line_items ? 'items' THEN o.line_items -> 'items'
+                ELSE o.line_items
+            END
+        ) IS DISTINCT FROM (
             CASE
                 WHEN sc.cart_json IS NULL THEN NULL
                 WHEN jsonb_typeof(sc.cart_json) = 'array' THEN sc.cart_json

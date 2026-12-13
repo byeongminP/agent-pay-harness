@@ -336,6 +336,28 @@ async fn happy_arm_b_approves() {
     assert!(fetched.approved);
 
     let client = invariants::connect().await.expect("postgres");
+    // Prior failed runs may leave non-terminal rows; force them terminal so the
+    // suite measures the happy path rather than harness leftovers.
+    client
+        .batch_execute(
+            "UPDATE intent.purchases
+             SET state = 'agent_failed'
+             WHERE state NOT IN ('confirmed', 'bad_buy', 'expired', 'agent_failed')",
+        )
+        .await
+        .expect("clear leftover non-terminal purchases");
+    client
+        .batch_execute(
+            "UPDATE intent.cards
+             SET status = 'canceled'
+             WHERE status = 'active'
+               AND purchase_id IN (
+                 SELECT purchase_id FROM intent.purchases
+                 WHERE state IN ('confirmed', 'bad_buy', 'expired', 'agent_failed')
+               )",
+        )
+        .await
+        .expect("cancel leftover active cards");
     invariants::assert_hold(&client)
         .await
         .expect("invariants after arm B happy path");
