@@ -11,6 +11,7 @@ members = [
     "stubs",
     "crates/issuer-sim",
     "crates/eventlog",
+    "services/runner",
 ]
 
 [workspace.package]
