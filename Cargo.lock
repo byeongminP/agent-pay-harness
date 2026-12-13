@@ -315,6 +315,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "decide"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "core-types",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"

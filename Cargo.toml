@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/core-types",
+    "crates/decide",
     "crates/faults",
     "crates/rpc",
     "crates/telemetry",
