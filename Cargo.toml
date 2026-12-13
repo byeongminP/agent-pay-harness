@@ -4,6 +4,7 @@ members = [
     "crates/core-types",
     "crates/decide",
     "crates/faults",
+    "crates/issuer-stripe",
     "crates/rpc",
     "crates/telemetry",
     "stubs",
