@@ -97,13 +97,6 @@ async fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let auth_client = match connect_client(&database_url).await {
-        Ok(client) => client,
-        Err(err) => {
-            eprintln!("auth database: {err}");
-            return ExitCode::from(1);
-        }
-    };
     let card_client = match connect_client(&database_url).await {
         Ok(client) => client,
         Err(err) => {
@@ -111,7 +104,10 @@ async fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let auth = match auth::Auth::new(auth_config, auth::PostgresAuthStore::new(auth_client)) {
+    let auth = match auth::Auth::new(
+        auth_config,
+        auth::PostgresAuthStore::new(pool.clone()),
+    ) {
         Ok(auth) => auth,
         Err(err) => {
             eprintln!("webauthn: {err}");

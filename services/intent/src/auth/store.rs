@@ -1,8 +1,5 @@
-use std::sync::Arc;
-
 use async_trait::async_trait;
 use tokio_postgres::error::SqlState;
-use tokio_postgres::Client;
 
 use super::error::AuthError;
 
@@ -54,27 +51,34 @@ pub trait AuthStore: Send + Sync {
     ) -> Result<bool, AuthError>;
 }
 
-/// `tokio_postgres::Client` for the `intent_app` role.
+/// `deadpool_postgres` pool for the `intent_app` role.
 ///
-/// The client is shareable: queries take `&self`. Compose Postgres has no TLS,
-/// so the integration binary should connect with `NoTls`.
+/// Compose Postgres has no TLS, so the integration binary connects with `NoTls`.
+/// A pooled client is checked out per query so a dropped connection does not
+/// permanently break passkey registration and mandate signing.
 #[derive(Clone)]
 pub struct PostgresAuthStore {
-    client: Arc<Client>,
+    pool: deadpool_postgres::Pool,
 }
 
 impl PostgresAuthStore {
-    pub fn new(client: Client) -> Self {
-        Self {
-            client: Arc::new(client),
-        }
+    pub fn new(pool: deadpool_postgres::Pool) -> Self {
+        Self { pool }
+    }
+
+    async fn client(&self) -> Result<deadpool_postgres::Object, AuthError> {
+        self.pool.get().await.map_err(|err| {
+            tracing::warn!(error = %err, "auth database unavailable");
+            AuthError::Unavailable
+        })
     }
 }
 
 #[async_trait]
 impl AuthStore for PostgresAuthStore {
     async fn insert_user(&self, user_id: &str, display_name: &str) -> Result<(), AuthError> {
-        self.client
+        let client = self.client().await?;
+        client
             .execute(
                 "INSERT INTO intent.users (user_id, display_name) VALUES ($1, $2)",
                 &[&user_id, &display_name],
@@ -91,7 +95,8 @@ impl AuthStore for PostgresAuthStore {
         public_key: &[u8],
         sign_count: i64,
     ) -> Result<(), AuthError> {
-        self.client
+        let client = self.client().await?;
+        client
             .execute(
                 "INSERT INTO intent.passkey_credentials
                     (credential_id, user_id, public_key, sign_count)
@@ -114,8 +119,8 @@ impl AuthStore for PostgresAuthStore {
         &self,
         user_id: &str,
     ) -> Result<Vec<CredentialRecord>, AuthError> {
-        let rows = self
-            .client
+        let client = self.client().await?;
+        let rows = client
             .query(
                 "SELECT credential_id, public_key, sign_count
                  FROM intent.passkey_credentials
@@ -143,8 +148,8 @@ impl AuthStore for PostgresAuthStore {
         public_key: &[u8],
         presented: i64,
     ) -> Result<bool, AuthError> {
-        let updated = self
-            .client
+        let client = self.client().await?;
+        let updated = client
             .execute(
                 "UPDATE intent.passkey_credentials
                  SET public_key = $1, sign_count = $2
