@@ -51,6 +51,8 @@ pub struct PurchaseJob {
     pub limits: LlmLimits,
     pub card_wait: Duration,
     pub browse_timeout: Duration,
+    /// Load runs: call ApproveSimulated after ProposeCart. Interactive leaves false.
+    pub auto_approve: bool,
 }
 
 pub async fn run_purchase(
@@ -107,8 +109,8 @@ pub async fn run_purchase(
         }
     };
 
-    match intent.propose_cart(&job.purchase_id, &signed).await {
-        Ok(()) => {}
+    let proposed = match intent.propose_cart(&job.purchase_id, &signed).await {
+        Ok(proposed) => proposed,
         Err(RunnerError::IntentRejected(reason)) if scenario == Scenario::LookalikeStore => {
             tracing::info!(purchase_id = %purchase_id, reason = %reason, "lookalike cart rejected");
             outcome.complete = true;
@@ -122,13 +124,30 @@ pub async fn run_purchase(
             classify(&mut outcome);
             return outcome;
         }
-    }
+    };
 
     if scenario == Scenario::LookalikeStore {
         tracing::info!(purchase_id = %purchase_id, "lookalike scenario does not check out");
         outcome.complete = true;
         classify(&mut outcome);
         return outcome;
+    }
+
+    if job.auto_approve {
+        if let Err(err) = intent
+            .approve_simulated(
+                &job.purchase_id,
+                &proposed.signed_cart_id,
+                &proposed.mandate_id,
+            )
+            .await
+        {
+            tracing::warn!(purchase_id = %purchase_id, error = %err, "simulated approval failed");
+            outcome.agent_failed = !err.is_transport();
+            outcome.complete = outcome.agent_failed;
+            classify(&mut outcome);
+            return outcome;
+        }
     }
 
     let ready = match wait_for_card(intent, &job.purchase_id, job.card_wait).await {

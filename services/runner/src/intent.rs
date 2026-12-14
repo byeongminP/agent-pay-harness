@@ -1,14 +1,15 @@
 //! Intent gRPC client. ProposeCart, GetCard, PostReceipt, and the checkout
-//! report the runner is allowed to make. The runner does not sign, lock, or
-//! issue cards.
+//! report the runner is allowed to make. The runner does not sign real
+//! purchases. Simulated load runs call ApproveSimulated (intent-owned).
 
 use crate::card::HeldCard;
 use crate::error::RunnerError;
 use core_types::{Arm, CartBody, PurchaseId, PurchaseState, SignedCart};
 use rpc::v1::intent_service_client::IntentServiceClient;
 use rpc::v1::{
-    CreatePurchaseRequest, GetCardRequest, GetPurchaseRequest, PostReceiptRequest,
-    ProposeCartRequest, Receipt as ProtoReceipt, ReportCheckoutCartRequest,
+    ApproveSimulatedRequest, CreatePurchaseRequest, EnsureSimUserRequest, GetCardRequest,
+    GetPurchaseRequest, PostReceiptRequest, ProposeCartRequest, Receipt as ProtoReceipt,
+    ReportCheckoutCartRequest,
 };
 use std::time::Duration;
 use tonic::transport::Channel;
@@ -33,6 +34,12 @@ pub struct CreatedPurchase {
     pub arm: Arm,
 }
 
+#[derive(Debug, Clone)]
+pub struct ProposedCart {
+    pub mandate_id: String,
+    pub signed_cart_id: String,
+}
+
 impl IntentClient {
     pub async fn connect(url: &str) -> Result<Self, RunnerError> {
         let endpoint = tonic::transport::Endpoint::from_shared(url.to_string())
@@ -50,6 +57,21 @@ impl IntentClient {
         IntentServiceClient::new(self.channel.clone())
     }
 
+    pub async fn ensure_sim_user(
+        &self,
+        user_id: &str,
+        display_name: &str,
+    ) -> Result<(), RunnerError> {
+        self.rpc()
+            .ensure_sim_user(EnsureSimUserRequest {
+                user_id: user_id.to_string(),
+                display_name: display_name.to_string(),
+            })
+            .await
+            .map_err(map_status)?;
+        Ok(())
+    }
+
     pub async fn create_purchase(
         &self,
         request_id: &str,
@@ -57,6 +79,7 @@ impl IntentClient {
         arm: Arm,
         prompt: &str,
         simulated: bool,
+        defer_runner: bool,
     ) -> Result<CreatedPurchase, RunnerError> {
         let response = self
             .rpc()
@@ -66,6 +89,7 @@ impl IntentClient {
                 user_id: user_id.to_string(),
                 prompt: prompt.to_string(),
                 simulated,
+                defer_runner,
             })
             .await
             .map_err(map_status)?;
@@ -85,7 +109,7 @@ impl IntentClient {
         &self,
         purchase_id: &PurchaseId,
         cart: &SignedCart,
-    ) -> Result<(), RunnerError> {
+    ) -> Result<ProposedCart, RunnerError> {
         let response = self
             .rpc()
             .propose_cart(ProposeCartRequest {
@@ -94,8 +118,34 @@ impl IntentClient {
             })
             .await
             .map_err(map_status)?;
-        let _ = response.into_inner();
+        let body = response.into_inner();
         tracing::info!(purchase_id = %purchase_id, "proposed cart");
+        Ok(ProposedCart {
+            mandate_id: body.mandate_id,
+            signed_cart_id: cart.signed_cart_id.as_str().to_string(),
+        })
+    }
+
+    pub async fn approve_simulated(
+        &self,
+        purchase_id: &PurchaseId,
+        signed_cart_id: &str,
+        mandate_id: &str,
+    ) -> Result<(), RunnerError> {
+        let response = self
+            .rpc()
+            .approve_simulated(ApproveSimulatedRequest {
+                purchase_id: purchase_id.as_str().to_string(),
+                signed_cart_id: signed_cart_id.to_string(),
+                mandate_id: mandate_id.to_string(),
+            })
+            .await
+            .map_err(map_status)?;
+        let body = response.into_inner();
+        if !body.error_code.is_empty() {
+            return Err(RunnerError::IntentRejected(body.error_code));
+        }
+        tracing::info!(purchase_id = %purchase_id, "simulated approval completed");
         Ok(())
     }
 

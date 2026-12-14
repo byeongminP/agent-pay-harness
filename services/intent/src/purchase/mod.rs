@@ -21,8 +21,8 @@ pub use grpc::{
 };
 pub use model::{
     frozen_states, Assertion, CheckResult, CheckoutCart, CreatePurchase, CreateResult, PostReceipt,
-    ProposeCart, ProposeResult, PurchaseConfig, PurchaseEventRecord, PurchaseRecord, ReceiptResult,
-    ResumeResult, SignMandate, SignResult,
+    ProposeCart, ProposeResult, PurchaseConfig, PurchaseEventRecord, PurchaseRecord,
+    PurchaseSummaryRow, ReceiptResult, ResumeResult, SignMandate, SignResult,
 };
 pub use ports::{
     CartLocker, GrpcCartLocker, GrpcRunner, LockCartError, LockCartOutcome, RunnerRequest,

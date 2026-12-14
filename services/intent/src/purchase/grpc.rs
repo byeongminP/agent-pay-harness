@@ -24,6 +24,7 @@ pub fn parse_create(request: &CreatePurchaseRequest) -> Result<CreatePurchase, P
             .ok_or(PurchaseError::Reason(ReasonCode::InvalidArgument))?,
         prompt: request.prompt.clone(),
         simulated: request.simulated,
+        defer_runner: request.defer_runner,
     })
 }
 

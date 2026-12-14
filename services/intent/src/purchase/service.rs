@@ -3,14 +3,14 @@ use super::error::PurchaseError;
 use super::machine;
 use super::model::{
     payload, proposed_from, CheckoutCart, CreatePurchase, CreateResult, PostReceipt, ProposeCart,
-    ProposeResult, PurchaseConfig, PurchaseEventRecord, PurchaseRecord, PurchaseRow, ResumeResult,
-    SignMandate, SignResult,
+    ProposeResult, PurchaseConfig, PurchaseEventRecord, PurchaseRecord, PurchaseRow,
+    PurchaseSummaryRow, ResumeResult, SignMandate, SignResult,
 };
 use super::ports::{accept_lock_outcome, LockCartError, RunnerRequest, SharedLocker, SharedRunner};
 use super::verify;
 use chrono::{DateTime, SecondsFormat, Utc};
 use core_types::{
-    EventType, MandateId, PurchaseId, PurchaseState, ReasonCode, LEASE_TTL, MANDATE_TTL,
+    EventType, MandateId, PurchaseId, PurchaseState, ReasonCode, UserId, LEASE_TTL, MANDATE_TTL,
 };
 use deadpool_postgres::GenericClient;
 use serde_json::{json, Value};
@@ -98,6 +98,12 @@ impl PurchaseService {
         if !replay {
             hit(faults::FaultPoint::AfterPurchaseCreated).await?;
         }
+        if input.defer_runner {
+            return Ok(CreateResult {
+                purchase: record,
+                idempotent_replay: replay,
+            });
+        }
         if matches!(state, PurchaseState::Created | PurchaseState::AgentRunning) {
             let purchase = self.ensure_runner(&id).await?;
             return Ok(CreateResult {
@@ -109,6 +115,95 @@ impl PurchaseService {
             purchase: record,
             idempotent_replay: replay,
         })
+    }
+
+    /// Insert a load/sim user if missing. No passkey; ApproveSimulated does not need one.
+    pub async fn ensure_sim_user(
+        &self,
+        user_id: &UserId,
+        display_name: &str,
+    ) -> Result<bool, PurchaseError> {
+        let name = display_name.trim();
+        if name.is_empty() || name.len() > 64 {
+            return Err(PurchaseError::Reason(ReasonCode::InvalidArgument));
+        }
+        let client = self.pool.get().await?;
+        let inserted = client
+            .query_opt(
+                "INSERT INTO intent.users (user_id, display_name)
+                 VALUES ($1, $2)
+                 ON CONFLICT (user_id) DO NOTHING
+                 RETURNING user_id",
+                &[&user_id.as_str(), &name],
+            )
+            .await?;
+        Ok(inserted.is_some())
+    }
+
+    pub async fn list_purchases(
+        &self,
+        user_id: &UserId,
+        limit: u32,
+    ) -> Result<Vec<PurchaseSummaryRow>, PurchaseError> {
+        let limit = i64::from(limit.clamp(1, 100));
+        let client = self.pool.get().await?;
+        db::list_purchases_for_user(&*client, user_id.as_str(), limit).await
+    }
+
+    /// Complete `awaiting_signature` for a simulated purchase without WebAuthn.
+    pub async fn approve_simulated(
+        &self,
+        purchase_id: &PurchaseId,
+        signed_cart_id: &core_types::SignedCartId,
+        mandate_id: &MandateId,
+    ) -> Result<SignResult, PurchaseError> {
+        let mut client = self.pool.get().await?;
+        let tx = client.transaction().await?;
+        let applied = self
+            .approve_simulated_in(&tx, purchase_id, signed_cart_id, mandate_id)
+            .await?;
+        tx.commit().await?;
+        match applied {
+            SignApply::Done(result) => Ok(result),
+            SignApply::Drive {
+                replay,
+                just_signed,
+            } => {
+                if just_signed {
+                    if let Err(err) = hit(faults::FaultPoint::AfterMandateSigned).await {
+                        let purchase = self.get_purchase(purchase_id).await?;
+                        return Ok(SignResult {
+                            purchase,
+                            idempotent_replay: replay,
+                            error: Some(reason_of(&err)),
+                        });
+                    }
+                }
+                match self.drive_lock(purchase_id).await {
+                    Ok(purchase) => {
+                        let error = if purchase.state == PurchaseState::Expired {
+                            Some(ReasonCode::MandateExpired)
+                        } else {
+                            None
+                        };
+                        Ok(SignResult {
+                            purchase,
+                            idempotent_replay: replay,
+                            error,
+                        })
+                    }
+                    Err(err @ PurchaseError::Reason(_)) => {
+                        let purchase = self.get_purchase(purchase_id).await?;
+                        Ok(SignResult {
+                            purchase,
+                            idempotent_replay: replay,
+                            error: Some(reason_of(&err)),
+                        })
+                    }
+                    Err(err) => Err(err),
+                }
+            }
+        }
     }
 
     pub async fn propose_cart(&self, input: ProposeCart) -> Result<ProposeResult, PurchaseError> {
@@ -660,6 +755,137 @@ impl PurchaseService {
             mandate_hash_hex: hash,
             webauthn_challenge_b64url: challenge,
             idempotent_replay: false,
+        })
+    }
+
+    async fn approve_simulated_in(
+        &self,
+        tx: &impl GenericClient,
+        purchase_id: &PurchaseId,
+        signed_cart_id: &core_types::SignedCartId,
+        mandate_id: &MandateId,
+    ) -> Result<SignApply, PurchaseError> {
+        let mut row = db::require_row(db::fetch_purchase(tx, purchase_id.as_str(), true).await?)?;
+        if !row.simulated {
+            return Err(PurchaseError::Reason(ReasonCode::InvalidArgument));
+        }
+        if let Some(mandate) = db::load_mandate(tx, &row.purchase_id).await? {
+            let same = mandate.signed_cart_id.as_str() == signed_cart_id.as_str()
+                && mandate.mandate_id.as_str() == mandate_id.as_str();
+            if !same {
+                let code = if row.state == PurchaseState::AwaitingSignature {
+                    ReasonCode::NewerCart
+                } else {
+                    ReasonCode::AlreadySigned
+                };
+                return Ok(SignApply::Done(SignResult {
+                    purchase: row.record(),
+                    idempotent_replay: false,
+                    error: Some(code),
+                }));
+            }
+            if row.state == PurchaseState::LockingCart {
+                return Ok(SignApply::Drive {
+                    replay: true,
+                    just_signed: false,
+                });
+            }
+            let error = if row.state == PurchaseState::Expired {
+                Some(ReasonCode::MandateExpired)
+            } else {
+                None
+            };
+            return Ok(SignApply::Done(SignResult {
+                purchase: row.record(),
+                idempotent_replay: true,
+                error,
+            }));
+        }
+        if row.state != PurchaseState::AwaitingSignature {
+            return Err(PurchaseError::Illegal {
+                from: row.state,
+                to: PurchaseState::LockingCart,
+            });
+        }
+        let raw = db::latest_cart_proposed(tx, &row.purchase_id)
+            .await?
+            .ok_or(PurchaseError::Reason(ReasonCode::InvalidArgument))?;
+        let proposed = proposed_from(&raw)?;
+        if proposed.signed_cart_id != signed_cart_id.as_str()
+            || proposed.mandate_id != mandate_id.as_str()
+        {
+            return Ok(SignApply::Done(SignResult {
+                purchase: row.record(),
+                idempotent_replay: false,
+                error: Some(ReasonCode::NewerCart),
+            }));
+        }
+        if db::proposal_expired(tx, &row.purchase_id)
+            .await?
+            .unwrap_or(true)
+        {
+            self.expire_now(tx, &mut row).await?;
+            return Ok(SignApply::Done(SignResult {
+                purchase: row.record(),
+                idempotent_replay: false,
+                error: Some(ReasonCode::MandateExpired),
+            }));
+        }
+        let cart_json = db::load_cart_json(tx, &proposed.signed_cart_id)
+            .await?
+            .ok_or(PurchaseError::Reason(ReasonCode::Internal))?;
+        let cart = verify::cart_from_value(&cart_json)?;
+        let expires = DateTime::parse_from_rfc3339(&proposed.expires_at)
+            .map_err(|_| PurchaseError::Reason(ReasonCode::Internal))?
+            .with_timezone(&Utc);
+        let mandate_id = MandateId::parse(&proposed.mandate_id)
+            .map_err(|_| PurchaseError::Reason(ReasonCode::Internal))?;
+        let mandate =
+            core_types::CartMandate::try_new(mandate_id, row.purchase_id.clone(), &cart, expires)
+                .map_err(PurchaseError::Reason)?;
+        let (canonical, hash, _) = super::model::mandate_wire(&mandate);
+        if canonical != proposed.canonical_json || hash != proposed.mandate_hash {
+            return Err(PurchaseError::Reason(ReasonCode::Internal));
+        }
+        let from = row.state;
+        machine::change(from, PurchaseState::LockingCart)?;
+        row.state = PurchaseState::LockingCart;
+        self.write_state(tx, &row, from, true).await?;
+        let signature = json!({ "simulated": true });
+        let expires_at: SystemTime = mandate.expires_at.into();
+        db::insert_mandate(
+            tx,
+            mandate.mandate_id.as_str(),
+            &row.purchase_id,
+            mandate.signed_cart_id.as_str(),
+            &canonical,
+            &hash,
+            &signature,
+            mandate.body.total_cents,
+            mandate.merchant_id.as_str(),
+            expires_at,
+        )
+        .await?;
+        db::append_event(
+            tx,
+            &row.purchase_id,
+            EventType::MandateSigned,
+            row.attempt_no,
+            None,
+            &payload(
+                PurchaseState::LockingCart,
+                json!({
+                    "mandate_id": mandate.mandate_id.as_str(),
+                    "signed_cart_id": mandate.signed_cart_id.as_str(),
+                    "mandate_hash": hash,
+                    "simulated": true,
+                }),
+            ),
+        )
+        .await?;
+        Ok(SignApply::Drive {
+            replay: false,
+            just_signed: true,
         })
     }
 

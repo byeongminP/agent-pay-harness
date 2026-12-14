@@ -7,13 +7,15 @@ use core_types::{
 use faults::FaultPoint;
 use rpc::v1::intent_service_server::IntentService;
 use rpc::v1::{
-    BeginAuthenticationRequest, BeginAuthenticationResponse, BeginRegistrationRequest,
-    BeginRegistrationResponse, CreatePurchaseRequest, CreatePurchaseResponse,
+    ApproveSimulatedRequest, ApproveSimulatedResponse, BeginAuthenticationRequest,
+    BeginAuthenticationResponse, BeginRegistrationRequest, BeginRegistrationResponse,
+    CreatePurchaseRequest, CreatePurchaseResponse, EnsureSimUserRequest, EnsureSimUserResponse,
     FinishAuthenticationRequest, FinishAuthenticationResponse, FinishRegistrationRequest,
     FinishRegistrationResponse, GetCardRequest, GetCardResponse, GetPurchaseRequest,
-    PostReceiptRequest, PostReceiptResponse, ProposeCartRequest, ProposeCartResponse, Purchase,
-    PurchaseEvent, ReportCheckoutCartRequest, ReportCheckoutCartResponse, SignMandateRequest,
-    SignMandateResponse, WatchPurchaseRequest,
+    ListPurchasesRequest, ListPurchasesResponse, PostReceiptRequest, PostReceiptResponse,
+    ProposeCartRequest, ProposeCartResponse, Purchase, PurchaseEvent, PurchaseSummary,
+    ReportCheckoutCartRequest, ReportCheckoutCartResponse, SignMandateRequest, SignMandateResponse,
+    WatchPurchaseRequest,
 };
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status};
@@ -143,6 +145,55 @@ impl IntentService for IntentStub {
             request.purchase_id,
             PurchaseState::Created,
         )))
+    }
+
+    async fn list_purchases(
+        &self,
+        request: Request<ListPurchasesRequest>,
+    ) -> Result<Response<ListPurchasesResponse>, Status> {
+        let _ = request;
+        let example = tonys();
+        Ok(Response::new(ListPurchasesResponse {
+            purchases: vec![PurchaseSummary {
+                purchase: Some(purchase(PurchaseState::AwaitingSignature, None)),
+                title: "Margherita, L".into(),
+                amount_label: "$1.85".into(),
+                status_label: "Awaiting approval".into(),
+                tone: "a".into(),
+                payload_json: "{}".into(),
+            }],
+        }))
+    }
+
+    async fn approve_simulated(
+        &self,
+        request: Request<ApproveSimulatedRequest>,
+    ) -> Result<Response<ApproveSimulatedResponse>, Status> {
+        let request = request.into_inner();
+        Ok(Response::new(ApproveSimulatedResponse {
+            purchase: Some(echo_purchase(
+                request.purchase_id,
+                PurchaseState::LockingCart,
+            )),
+            idempotent_replay: false,
+            error_code: String::new(),
+        }))
+    }
+
+    async fn ensure_sim_user(
+        &self,
+        request: Request<EnsureSimUserRequest>,
+    ) -> Result<Response<EnsureSimUserResponse>, Status> {
+        let request = request.into_inner();
+        let example = tonys();
+        Ok(Response::new(EnsureSimUserResponse {
+            user_id: if request.user_id.is_empty() {
+                example.user_id.as_str().into()
+            } else {
+                request.user_id
+            },
+            created: true,
+        }))
     }
 
     type WatchPurchaseStream = ReceiverStream<Result<PurchaseEvent, Status>>;
