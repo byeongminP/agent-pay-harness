@@ -1255,6 +1255,83 @@ async fn failure_missing_receipt() {
         .expect("invariants");
 }
 
+/// A purchase flagged as a bad buy while parked after checkout must have its card
+/// canceled by the 200ms drive loop, not wait for the ~10s durability sweep.
+#[tokio::test]
+async fn flagged_checkout_card_canceled_fast() {
+    let _lock = compose_lock();
+    let mut compose = Compose::new(Compose::repo_root());
+    compose.up().expect("test profile up");
+    let mut guard = Restore::arm(&mut compose);
+
+    let mut spec = FaultSpec::none();
+    spec.store = Some(StoreFault::WithholdReceipt);
+    guard.compose().apply(spec).expect("arm withhold");
+
+    let mut intent = flow::reconnect_intent().await.expect("intent");
+    let signed = flow::create_sign_arm_b(&mut intent, "Large Margherita, Tony's, PIZZA10")
+        .await
+        .expect("sign");
+
+    let client = invariants::connect().await.expect("postgres");
+    wait_until(Duration::from_secs(90), || async {
+        flow::auth_count(&client, &signed.purchase_id)
+            .await
+            .ok()
+            .is_some_and(|(_, approved)| approved >= 1)
+    })
+    .await
+    .expect("charge landed");
+
+    // Flag it by hand, as the reconciler would, and time the cancel.
+    let max_seq: i64 = client
+        .query_one(
+            "SELECT COALESCE(MAX(seq), 0) FROM intent.events WHERE purchase_id = $1",
+            &[&signed.purchase_id],
+        )
+        .await
+        .expect("max seq")
+        .get(0);
+    client
+        .execute(
+            "INSERT INTO intent.events (purchase_id, seq, idem_key, type, payload)
+             VALUES ($1, $2, 'e2e-flag-fast-cancel', 'bad_buy_flagged', '{}'::jsonb)",
+            &[&signed.purchase_id, &(max_seq + 1)],
+        )
+        .await
+        .expect("insert flag");
+    let flagged_at = std::time::Instant::now();
+
+    let mut canceled_in = None;
+    while flagged_at.elapsed() < Duration::from_secs(8) {
+        let status = flow::card_status(&client, &signed.purchase_id)
+            .await
+            .expect("card status");
+        if status.as_deref() == Some("canceled") {
+            canceled_in = Some(flagged_at.elapsed());
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let canceled_in = canceled_in.expect("flagged card was never canceled");
+    assert!(
+        canceled_in < Duration::from_millis(2500),
+        "flagged card canceled after {canceled_in:?}; the drive loop must do it, not the sweep"
+    );
+
+    let mut intent = flow::reconnect_intent().await.expect("intent for terminal");
+    let terminal = flow::wait_for_terminal(&mut intent, &signed.purchase_id, Duration::from_secs(30))
+        .await
+        .expect("bad_buy terminal");
+    assert_eq!(terminal.state, rpc::state_to_i32(PurchaseState::BadBuy));
+    flow::cleanup_for_invariants(&client)
+        .await
+        .expect("cleanup");
+    invariants::assert_hold(&client)
+        .await
+        .expect("invariants");
+}
+
 #[tokio::test]
 async fn failure_wrong_item_receipt() {
     let _lock = compose_lock();
