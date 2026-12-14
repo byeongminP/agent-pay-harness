@@ -424,6 +424,12 @@ async fn checkout_loop(
                             rejected_reason = %reason,
                             "cart lock rejected checkout; re-attempting with the correct cart"
                         );
+                        if reason == "webhook_timeout" {
+                            // Give a restarting gateway time to come back; the
+                            // issuer replays a declined key, so a new attempt
+                            // that lands too early would fail the same way.
+                            tokio::time::sleep(Duration::from_secs(3)).await;
+                        }
                         attempt = attempt_no;
                     }
                 }

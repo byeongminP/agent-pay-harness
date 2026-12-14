@@ -20,6 +20,8 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 
 const WEBHOOK_ATTEMPTS: usize = 3;
+const REALTIME_ATTEMPTS: usize = 3;
+const REALTIME_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(1500);
 
 /// A charge the store submits after it has the card number.
 /// `Debug` redacts `pan` and `cvc`.
@@ -347,13 +349,25 @@ impl SimIssuer {
         let mut snapshot = pending_snapshot(card, request, &auth_id);
         snapshot.auth_created = self.now_unix();
         let built = event(&snapshot, &event_id, EVENT_REQUEST, snapshot.auth_created);
-        let reply = self
-            .post(
-                &self.inner.config.realtime_url,
-                built.timestamp,
-                &built.body,
-            )
-            .await;
+        // A transport failure (gateway restarting) is retried with the same event
+        // id; the gateway replays its saved decision for a repeated authorization.
+        // A non-2xx or unreadable reply is not retried and stays a timeout decline.
+        let mut reply: Result<reqwest::Response, reqwest::Error>;
+        let mut attempt = 0;
+        loop {
+            reply = self
+                .post(
+                    &self.inner.config.realtime_url,
+                    built.timestamp,
+                    &built.body,
+                )
+                .await;
+            attempt += 1;
+            if reply.is_ok() || attempt >= REALTIME_ATTEMPTS {
+                break;
+            }
+            tokio::time::sleep(REALTIME_RETRY_DELAY).await;
+        }
         let gateway_approved = match reply {
             Ok(response) => read_approved(response).await,
             Err(err) => {
@@ -417,7 +431,7 @@ impl SimIssuer {
         }
         if !card.charges.contains_key(&request.idempotency_key) {
             let auth_id = authorization_id(self.seed(), &card.card_id, &request.idempotency_key);
-            let events = async_events(
+            let mut events = async_events(
                 self,
                 card,
                 request,
@@ -425,6 +439,13 @@ impl SimIssuer {
                 decision.approved,
                 decision.reason,
             );
+            if decision.gateway_called && decision.gateway_approved.is_none() {
+                // The gateway never answered, so it has no authorization row, and
+                // its inbox answers 503 to `created`/`updated` webhooks for an
+                // unknown authorization. Delivering them would loop every retry
+                // of this charge forever, so send none.
+                events.clear();
+            }
             let outcome = ChargeOutcome {
                 authorization_id: auth_id,
                 card_id: card.card_id.clone(),

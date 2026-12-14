@@ -148,12 +148,15 @@ async fn main() -> ExitCode {
     };
     tokio::spawn(drive::run(
         event_log.clone(),
-        live_owner,
+        live_owner.clone(),
         purchases.clone(),
         cards.clone(),
     ));
-    let sweep_owner = format!("intent-sweep:{}", std::process::id());
-    tokio::spawn(sweep::run(event_log, sweep_owner, purchases.clone(), cards, decisions));
+    // PurchaseService writes and the runner's callbacks run as `live_owner`, so the
+    // sweep must claim under the same owner. A different owner would hold the
+    // lease against its own resume and make the runner's ProposeCart return
+    // `lease_held`. Other intent processes still exclude this one by owner id.
+    tokio::spawn(sweep::run(event_log, live_owner, purchases.clone(), cards, decisions));
     let charge_state = ChargeState { issuer, pool };
     let outcome_state = OutcomeState { purchases };
     match serve(grpc_addr, http_addr, rpc, charge_state, outcome_state).await {

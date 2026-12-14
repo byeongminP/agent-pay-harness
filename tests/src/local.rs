@@ -22,6 +22,9 @@ pub struct LocalStack {
     root: PathBuf,
     log_dir: PathBuf,
     children: HashMap<&'static str, Child>,
+    /// Log length per service at the last `apply`, so `saw_crash` ignores
+    /// crash lines left by earlier runs (logs are appended across runs).
+    log_marks: HashMap<String, u64>,
     pub spec: FaultSpec,
 }
 
@@ -34,6 +37,7 @@ impl LocalStack {
             root,
             log_dir,
             children: HashMap::new(),
+            log_marks: HashMap::new(),
             spec: FaultSpec::none(),
         })
     }
@@ -81,6 +85,12 @@ impl LocalStack {
 
     pub fn apply(&mut self, spec: FaultSpec) -> Result<()> {
         spec.validate()?;
+        for name in SERVICES {
+            let len = fs::metadata(self.log_dir.join(format!("{name}.log")))
+                .map(|m| m.len())
+                .unwrap_or(0);
+            self.log_marks.insert((*name).to_string(), len);
+        }
         let restart = services_for_docker(&self.spec, &spec);
         self.spec = spec;
         if restart.is_empty() {
@@ -146,7 +156,9 @@ impl LocalStack {
 
     pub fn saw_crash(&self, service: &str, point: &str) -> Result<bool> {
         let path = self.log_dir.join(format!("{service}.log"));
-        let text = fs::read_to_string(&path).unwrap_or_default();
+        let bytes = fs::read(&path).unwrap_or_default();
+        let mark = self.log_marks.get(service).copied().unwrap_or(0) as usize;
+        let text = String::from_utf8_lossy(bytes.get(mark..).unwrap_or(&[])).into_owned();
         Ok(text.contains(&format!("FAULT crash at {point}")))
     }
 

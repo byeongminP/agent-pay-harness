@@ -1567,7 +1567,6 @@ pending!(
 
 /// Spec §10 idempotency (1): every registered crash point, recover, same end state.
 #[tokio::test]
-#[ignore = "local mode has no compose-style crash supervisor for the full fault-point matrix"]
 async fn idempotency_crash_matrix_end_state() {
     let _lock = compose_lock();
     let mut compose = Compose::new(Compose::repo_root());
@@ -1652,6 +1651,11 @@ async fn idempotency_crash_matrix_end_state() {
         .await
         .expect("clear leftovers after matrix");
     let client = invariants::connect().await.expect("postgres");
+    // Same leftover handling as the failure tests: earlier tests and runs share
+    // this database.
+    flow::cleanup_for_invariants(&client)
+        .await
+        .expect("cleanup");
     invariants::assert_hold(&client)
         .await
         .expect("invariants after crash matrix");

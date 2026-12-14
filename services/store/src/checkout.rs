@@ -125,7 +125,7 @@ async fn charge(
                 rejected_reason = %decision.reason,
                 "issuer declined the charge"
             );
-            let row = store_rejection_text(app, request, purchase, &decision.reason).await?;
+            let row = issuer_decline_row(request, purchase, &decision.reason)?;
             return to_wire(&row).await;
         }
     }
@@ -192,8 +192,12 @@ async fn store_rejection(
     app.db.insert_order(&new).await
 }
 
-async fn store_rejection_text(
-    app: &App,
+/// An issuer decline is not stored: `store.orders.rejected_reason` only admits the
+/// cart-lock reasons (`cart_mismatch`, `missing_lock`), so inserting the issuer's
+/// reason fails the CHECK and every retry of the key would answer 500. The issuer
+/// replays the same decision for the same idempotency key, so the retry is stable
+/// without a row.
+fn issuer_decline_row(
     request: &CheckoutHttpRequest,
     purchase: &PurchaseId,
     reason: &str,
@@ -202,7 +206,7 @@ async fn store_rejection_text(
     if reason.is_empty() || reason.len() > 200 {
         return Err(AppError::internal("issuer decline reason is empty or too long"));
     }
-    let new = NewOrder {
+    Ok(OrderRow {
         checkout_key: request.checkout_key.clone(),
         order_id: None,
         purchase_id: purchase.as_str().to_string(),
@@ -219,8 +223,7 @@ async fn store_rejection_text(
             duplicate: false,
             delay_ms: None,
         },
-    };
-    app.db.insert_order(&new).await
+    })
 }
 
 async fn locked_cart(app: &App, signed_cart_id: &str) -> Result<Option<SignedCart>, AppError> {
