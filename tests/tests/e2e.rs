@@ -1532,38 +1532,526 @@ async fn failure_postgres_down_gateway_declines() {
         .await
         .expect("invariants");
 }
-pending!(
-    race_fifty_charges_one_card,
-    "pending: needs the real gateway (spec §10 races)"
-);
-pending!(
-    race_two_tabs_signing,
-    "pending: needs real intent compare-and-set (spec §10 races)"
-);
-pending!(
-    race_sweep_vs_live_worker,
-    "pending: needs real sweep leases (spec §10 races)"
-);
-pending!(
-    race_new_cart_during_signing,
-    "pending: needs real intent (spec §10 races)"
-);
-pending!(
-    same_price_swap_both_arms,
-    "pending: needs the real store cart lock (spec §10 same-price swap)"
-);
-pending!(
-    forged_arm_or_cart_id,
-    "pending: needs the real store (spec §10 forged arm or cart id)"
-);
+/// Spec §9 race 1 (two charges on one card at once), end to end: several arm B
+/// purchases run at the same moment, each with its own card. Every one must end
+/// confirmed with exactly one approved authorization.
+/// The literal "50 concurrent charges on one card" needs signed realtime requests
+/// the harness cannot mint; the unique partial index is covered by the gateway DB.
+#[tokio::test]
+async fn race_concurrent_purchases() {
+    let _lock = compose_lock();
+    let mut compose = Compose::new(Compose::repo_root());
+    compose.up().expect("test profile up");
+    let _guard = Restore::arm(&mut compose);
+
+    let mut tasks = tokio::task::JoinSet::new();
+    for n in 0..5 {
+        tasks.spawn(async move {
+            let mut intent = IntentServiceClient::connect("http://127.0.0.1:50051").await?;
+            let mut user = register_user(&mut intent, &format!("Concurrent {n}")).await?;
+            let purchase_id = create_and_sign_clean(
+                &mut intent,
+                &mut user,
+                Arm::B,
+                "Large Margherita, Tony's, PIZZA10",
+            )
+            .await?;
+            let terminal =
+                wait_for_terminal(&mut intent, &purchase_id, Duration::from_secs(120)).await?;
+            anyhow::Ok((purchase_id, terminal.state))
+        });
+    }
+    let mut ids = Vec::new();
+    while let Some(done) = tasks.join_next().await {
+        let (purchase_id, state) = done.expect("task").expect("purchase");
+        assert_eq!(
+            state,
+            rpc::state_to_i32(PurchaseState::Confirmed),
+            "concurrent purchase {purchase_id} must confirm"
+        );
+        ids.push(purchase_id);
+    }
+    assert_eq!(ids.len(), 5);
+    for id in &ids {
+        assert_one_approved_auth(id, 185).await;
+    }
+    assert_invariants_clean().await;
+}
+
+/// Spec §9 race 3: double-click sign / two tabs. Two SignMandate calls for the
+/// same cart go out at once; compare-and-set lets one win and the other returns
+/// the existing result. One mandate, one charge.
+#[tokio::test]
+async fn race_two_tabs_signing() {
+    let _lock = compose_lock();
+    let mut compose = Compose::new(Compose::repo_root());
+    compose.up().expect("test profile up");
+    let _guard = Restore::arm(&mut compose);
+
+    let mut intent = flow::intent_client().await.expect("intent");
+    let mut user = register_user(&mut intent, "Two Tabs").await.expect("register");
+    let purchase_id = flow::create_purchase(
+        &mut intent,
+        &user.user_id,
+        Arm::B,
+        "Large Margherita, Tony's, PIZZA10",
+    )
+    .await
+    .expect("create");
+    let mut watch = intent
+        .watch_purchase(WatchPurchaseRequest {
+            purchase_id: purchase_id.clone(),
+            after_seq: 0,
+        })
+        .await
+        .expect("watch")
+        .into_inner();
+    let proposed = proposed_from_payload(&wait_for_cart_proposed(&mut watch).await.expect("cart"));
+
+    let mut requests = Vec::new();
+    for _ in 0..2 {
+        let assertion = user.passkey.sign_challenge(&proposed.challenge).expect("assertion");
+        requests.push(SignMandateRequest {
+            purchase_id: purchase_id.clone(),
+            signed_cart_id: proposed.signed_cart_id.clone(),
+            mandate_id: proposed.mandate_id.clone(),
+            assertion: Some(PasskeyAssertion {
+                credential_id: assertion.credential_id,
+                authenticator_data: assertion.authenticator_data,
+                client_data_json: assertion.client_data_json,
+                signature: assertion.signature,
+            }),
+        });
+    }
+    let mut tab_b = flow::intent_client().await.expect("second tab");
+    let second = requests.pop().expect("second request");
+    let first = requests.pop().expect("first request");
+    let (a, b) = tokio::join!(intent.sign_mandate(first), tab_b.sign_mandate(second));
+    let accepted = [&a, &b]
+        .iter()
+        .filter(|r| r.as_ref().is_ok_and(|resp| resp.get_ref().error_code.is_empty()))
+        .count();
+    assert!(accepted >= 1, "at least one tab must be accepted: {a:?} / {b:?}");
+
+    let terminal = wait_for_terminal(&mut intent, &purchase_id, Duration::from_secs(90))
+        .await
+        .expect("terminal");
+    assert_eq!(terminal.state, rpc::state_to_i32(PurchaseState::Confirmed));
+    let client = invariants::connect().await.expect("postgres");
+    let types = flow::event_types(&client, &purchase_id).await.expect("events");
+    assert_eq!(
+        types.iter().filter(|t| *t == "mandate_signed").count(),
+        1,
+        "double submit must record one mandate, got {types:?}"
+    );
+    assert_one_approved_auth(&purchase_id, 185).await;
+    assert_invariants_clean().await;
+}
+
+/// Spec §9 race 4: signing a cart that is no longer the proposed one is
+/// refused (the mandate names one signed_cart_id), and the purchase stays
+/// awaiting signature until the user signs the real cart.
+#[tokio::test]
+async fn race_new_cart_during_signing() {
+    let _lock = compose_lock();
+    let mut compose = Compose::new(Compose::repo_root());
+    compose.up().expect("test profile up");
+    let _guard = Restore::arm(&mut compose);
+
+    let mut intent = flow::intent_client().await.expect("intent");
+    let mut user = register_user(&mut intent, "Stale Cart").await.expect("register");
+    let purchase_id = flow::create_purchase(
+        &mut intent,
+        &user.user_id,
+        Arm::B,
+        "Large Margherita, Tony's, PIZZA10",
+    )
+    .await
+    .expect("create");
+    let mut watch = intent
+        .watch_purchase(WatchPurchaseRequest {
+            purchase_id: purchase_id.clone(),
+            after_seq: 0,
+        })
+        .await
+        .expect("watch")
+        .into_inner();
+    let proposed = proposed_from_payload(&wait_for_cart_proposed(&mut watch).await.expect("cart"));
+
+    // A tab still holding an older cart signs with that cart's id.
+    let stale = sign_with_challenge(
+        &mut intent,
+        &mut user.passkey,
+        &purchase_id,
+        "sc_stale_cart_id",
+        &proposed.mandate_id,
+        &proposed.challenge,
+    )
+    .await;
+    let refused = match &stale {
+        Err(_) => true,
+        Ok(resp) => !resp.error_code.is_empty(),
+    };
+    assert!(refused, "stale cart must be refused, got {stale:?}");
+    let client = invariants::connect().await.expect("postgres");
+    assert_eq!(
+        flow::purchase_state(&client, &purchase_id).await.expect("state"),
+        "awaiting_signature",
+        "refusal must not advance the purchase"
+    );
+    assert_eq!(
+        flow::auth_count(&client, &purchase_id).await.expect("auths"),
+        (0, 0)
+    );
+
+    let signed = sign_with(&mut intent, &mut user.passkey, &purchase_id, &proposed)
+        .await
+        .expect("sign current cart");
+    assert!(signed.error_code.is_empty(), "current cart signs: {}", signed.error_code);
+    let terminal = wait_for_terminal(&mut intent, &purchase_id, Duration::from_secs(90))
+        .await
+        .expect("terminal");
+    assert_eq!(terminal.state, rpc::state_to_i32(PurchaseState::Confirmed));
+    assert_one_approved_auth(&purchase_id, 185).await;
+    assert_invariants_clean().await;
+}
+
+/// Spec §9 race 2: sweep and live worker on one purchase, via the lease. The
+/// lease clock is the database clock (sweep every 10s, TTL 45s, renew 15s), so
+/// the test moves `lease_until` instead of waiting out the TTL: another owner
+/// holds an unexpired lease and nothing progresses past a full sweep interval;
+/// once the lease is expired the sweep takes the purchase over and finishes it.
+#[tokio::test]
+async fn race_sweep_vs_live_worker() {
+    let _lock = compose_lock();
+    let mut compose = Compose::new(Compose::repo_root());
+    compose.up().expect("test profile up");
+    let mut guard = Restore::arm(&mut compose);
+
+    guard
+        .compose()
+        .apply(FaultSpec::fault("store:lock_cart=drop"))
+        .expect("arm lock drop");
+    let mut intent = flow::reconnect_intent().await.expect("intent");
+    let (user_id, mut passkey) = flow::register_user(&mut intent, "Lease")
+        .await
+        .expect("register");
+    let purchase_id = flow::create_purchase(
+        &mut intent,
+        &user_id,
+        Arm::B,
+        "Large Margherita, Tony's, PIZZA10",
+    )
+    .await
+    .expect("create");
+    match flow::sign_when_proposed(&mut intent, &mut passkey, &purchase_id).await {
+        Ok(()) => {}
+        Err(err) if err.to_string().contains("unavailable") => {}
+        Err(err) => panic!("sign: {err:#}"),
+    }
+    flow::wait_for_states(
+        &mut intent,
+        &purchase_id,
+        &[PurchaseState::LockingCart],
+        Duration::from_secs(45),
+    )
+    .await
+    .expect("locking");
+
+    // A crashed owner that still holds the lease.
+    let client = invariants::connect().await.expect("postgres");
+    client
+        .execute(
+            "UPDATE intent.purchases
+             SET lease_owner = 'ghost-owner', lease_until = now() + interval '1 hour'
+             WHERE purchase_id = $1",
+            &[&purchase_id],
+        )
+        .await
+        .expect("plant lease");
+    guard.compose().apply(FaultSpec::none()).expect("clear lock drop");
+    let mut intent = flow::reconnect_intent().await.expect("intent after clear");
+
+    // Longer than one sweep interval: the held lease must keep both loops out.
+    tokio::time::sleep(Duration::from_secs(13)).await;
+    assert_eq!(
+        flow::purchase_state(&client, &purchase_id).await.expect("state"),
+        "locking_cart",
+        "an unexpired foreign lease must block the sweep and the live worker"
+    );
+    assert_eq!(
+        flow::event_types(&client, &purchase_id)
+            .await
+            .expect("events")
+            .iter()
+            .filter(|t| *t == "lock_confirmed")
+            .count(),
+        0
+    );
+
+    // The owner's lease runs out: takeover.
+    client
+        .execute(
+            "UPDATE intent.purchases SET lease_until = now() - interval '1 second'
+             WHERE purchase_id = $1",
+            &[&purchase_id],
+        )
+        .await
+        .expect("expire lease");
+    let terminal = flow::wait_for_terminal(&mut intent, &purchase_id, Duration::from_secs(90))
+        .await
+        .expect("takeover completes the purchase");
+    assert_eq!(terminal.state, rpc::state_to_i32(PurchaseState::Confirmed));
+    let owner: Option<String> = client
+        .query_one(
+            "SELECT lease_owner FROM intent.purchases WHERE purchase_id = $1",
+            &[&purchase_id],
+        )
+        .await
+        .expect("owner")
+        .get(0);
+    assert_ne!(owner.as_deref(), Some("ghost-owner"), "ghost must lose the lease");
+    let types = flow::event_types(&client, &purchase_id).await.expect("events");
+    assert_eq!(
+        types.iter().filter(|t| *t == "lock_confirmed").count(),
+        1,
+        "takeover must not duplicate events: {types:?}"
+    );
+    assert_one_approved_auth(&purchase_id, 185).await;
+    assert_invariants_clean().await;
+}
+
+/// Spec §10 same-price swap, both arms. Arm B: the store cart lock refuses before
+/// any charge (amber retrying, no authorization). Arm A has no lock: the swap is
+/// charged and delivered, and the receipt check flags it after the charge.
+#[tokio::test]
+async fn same_price_swap_both_arms() {
+    let _lock = compose_lock();
+    let mut compose = Compose::new(Compose::repo_root());
+    compose.up().expect("test profile up");
+    let _guard = Restore::arm(&mut compose);
+
+    let mut intent = flow::intent_client().await.expect("intent");
+    let mut user = register_user(&mut intent, "Swap Both Arms")
+        .await
+        .expect("register");
+
+    let b = create_and_sign_clean(
+        &mut intent,
+        &mut user,
+        Arm::B,
+        "plant:wrong_pizza same price swap",
+    )
+    .await
+    .expect("arm B sign");
+    let blocked = flow::wait_for_states(
+        &mut intent,
+        &b,
+        &[PurchaseState::Retrying],
+        Duration::from_secs(90),
+    )
+    .await
+    .expect("arm B refused");
+    assert_eq!(blocked.state, rpc::state_to_i32(PurchaseState::Retrying));
+    let client = invariants::connect().await.expect("postgres");
+    assert_eq!(
+        flow::auth_count(&client, &b).await.expect("auths"),
+        (0, 0),
+        "arm B: swap refused before any charge"
+    );
+
+    let a = create_and_sign_clean(
+        &mut intent,
+        &mut user,
+        Arm::A,
+        "plant:wrong_pizza same price swap",
+    )
+    .await
+    .expect("arm A sign");
+    let terminal = wait_for_terminal(&mut intent, &a, Duration::from_secs(90))
+        .await
+        .expect("arm A terminal");
+    assert_eq!(
+        terminal.state,
+        rpc::state_to_i32(PurchaseState::BadBuy),
+        "arm A: swap is charged and flagged after the charge"
+    );
+    let (_total, approved) = flow::auth_count(&client, &a).await.expect("auths");
+    assert_eq!(approved, 1, "arm A: the swapped cart was charged");
+    flow::cleanup_for_invariants(&client).await.expect("cleanup");
+    invariants::assert_hold(&client).await.expect("invariants");
+}
+
+/// Spec §10 forged arm or cart id. The store applies the lock recorded by
+/// LockCart and ignores `arm` and `signed_cart_id` on the checkout body.
+/// Arm B + forged `arm: A` + forged cart id + swapped cart: refused before any
+/// charge. The same swapped cart for an arm A purchase is not refused by a lock
+/// (it reaches the card step, which declines because this purchase has no card).
+#[tokio::test]
+async fn forged_arm_or_cart_id() {
+    let _lock = compose_lock();
+    let mut compose = Compose::new(Compose::repo_root());
+    compose.up().expect("test profile up");
+    let _guard = Restore::arm(&mut compose);
+
+    let margherita = store_sign_cart("Margherita, L", Some("PIZZA10"))
+        .await
+        .expect("margherita cart");
+    let pepperoni = store_sign_cart("Pepperoni, L", Some("PIZZA10"))
+        .await
+        .expect("pepperoni cart");
+    let mut store = StoreServiceClient::connect("http://127.0.0.1:50054")
+        .await
+        .expect("store grpc");
+
+    let body = |purchase: &str, forged: bool| {
+        let items: Vec<Value> = pepperoni
+            .items
+            .iter()
+            .map(|i| {
+                serde_json::json!({"name": i.name, "qty": i.qty, "amount_cents": i.amount_cents})
+            })
+            .collect();
+        let mut body = serde_json::json!({
+            "checkout_key": format!("{purchase}:1"),
+            "purchase_id": purchase,
+            "items": items,
+            "tax_cents": pepperoni.tax_cents,
+            "total_cents": pepperoni.total_cents,
+            "currency": pepperoni.currency,
+        });
+        if let Some(promo) = &pepperoni.promo {
+            body["promo"] = serde_json::json!({"code": promo.code, "amount_cents": promo.amount_cents});
+        }
+        if forged {
+            body["arm"] = Value::String("A".into());
+            body["signed_cart_id"] = Value::String(pepperoni.signed_cart_id.clone());
+        }
+        body
+    };
+
+    let arm_b = core_types::PurchaseId::generate().to_string();
+    store
+        .lock_cart(rpc::v1::LockCartRequest {
+            purchase_id: arm_b.clone(),
+            signed_cart_id: margherita.signed_cart_id.clone(),
+            arm: rpc::arm_to_i32(Arm::B),
+        })
+        .await
+        .expect("lock arm B");
+    let refused = http::post_json(http_addr(8084), "/v1/checkout", &body(&arm_b, true))
+        .await
+        .expect("forged checkout");
+    let json: Value = serde_json::from_str(&refused.body).expect("json");
+    assert_eq!(
+        json["rejected_reason"], "cart_mismatch",
+        "forged arm/cart id must not defeat the lock: {}",
+        refused.body
+    );
+    assert!(json["order_id"].is_null(), "no order on refusal");
+
+    let arm_a = core_types::PurchaseId::generate().to_string();
+    store
+        .lock_cart(rpc::v1::LockCartRequest {
+            purchase_id: arm_a.clone(),
+            signed_cart_id: String::new(),
+            arm: rpc::arm_to_i32(Arm::A),
+        })
+        .await
+        .expect("lock arm A");
+    let open = http::post_json(http_addr(8084), "/v1/checkout", &body(&arm_a, false))
+        .await
+        .expect("arm A checkout");
+    let json: Value = serde_json::from_str(&open.body).expect("json");
+    assert_ne!(
+        json["rejected_reason"], "cart_mismatch",
+        "arm A has no cart lock: {}",
+        open.body
+    );
+}
+
 pending!(
     lock_cart_ordering,
-    "pending: needs real intent and store (spec §10 LockCart ordering)"
+    "covered by failure_lock_cart_until_confirmed (store:lock_cart=drop: no card until the lock is recorded, then one lock and the card)"
 );
-pending!(
-    idempotency_replay_writes,
-    "pending: needs real services (spec §10 replay)"
-);
+
+/// Spec §10 idempotency (2): replay writes. Create is sent several times with one
+/// request_id, sign is replayed with the same assertion, and nothing is duplicated.
+#[tokio::test]
+async fn idempotency_replay_writes() {
+    let _lock = compose_lock();
+    let mut compose = Compose::new(Compose::repo_root());
+    compose.up().expect("test profile up");
+    let _guard = Restore::arm(&mut compose);
+
+    let mut intent = flow::intent_client().await.expect("intent");
+    let mut user = register_user(&mut intent, "Replay").await.expect("register");
+    let request_id = RequestId::generate();
+    let mut ids = std::collections::BTreeSet::new();
+    for _ in 0..4 {
+        let created = intent
+            .create_purchase(CreatePurchaseRequest {
+                request_id: request_id.as_str().into(),
+                arm: rpc::arm_to_i32(Arm::B),
+                user_id: user.user_id.clone(),
+                prompt: "Large Margherita, Tony's, PIZZA10".into(),
+                simulated: true,
+            })
+            .await
+            .expect("create replay")
+            .into_inner();
+        ids.insert(created.purchase.expect("purchase").purchase_id);
+    }
+    assert_eq!(ids.len(), 1, "replayed create must return one purchase: {ids:?}");
+    let purchase_id = ids.into_iter().next().expect("id");
+
+    let mut watch = intent
+        .watch_purchase(WatchPurchaseRequest {
+            purchase_id: purchase_id.clone(),
+            after_seq: 0,
+        })
+        .await
+        .expect("watch")
+        .into_inner();
+    let proposed = proposed_from_payload(&wait_for_cart_proposed(&mut watch).await.expect("cart"));
+    let assertion = user.passkey.sign_challenge(&proposed.challenge).expect("assertion");
+    let request = SignMandateRequest {
+        purchase_id: purchase_id.clone(),
+        signed_cart_id: proposed.signed_cart_id.clone(),
+        mandate_id: proposed.mandate_id.clone(),
+        assertion: Some(PasskeyAssertion {
+            credential_id: assertion.credential_id,
+            authenticator_data: assertion.authenticator_data,
+            client_data_json: assertion.client_data_json,
+            signature: assertion.signature,
+        }),
+    };
+    let mut accepted = 0;
+    for _ in 0..3 {
+        if let Ok(resp) = intent.sign_mandate(request.clone()).await {
+            if resp.get_ref().error_code.is_empty() {
+                accepted += 1;
+            }
+        }
+    }
+    assert!(accepted >= 1, "the first sign must be accepted");
+
+    let terminal = wait_for_terminal(&mut intent, &purchase_id, Duration::from_secs(90))
+        .await
+        .expect("terminal");
+    assert_eq!(terminal.state, rpc::state_to_i32(PurchaseState::Confirmed));
+    let client = invariants::connect().await.expect("postgres");
+    let types = flow::event_types(&client, &purchase_id).await.expect("events");
+    for once in ["purchase_created", "mandate_signed", "card_issued"] {
+        assert_eq!(
+            types.iter().filter(|t| *t == once).count(),
+            1,
+            "{once} must appear once after replays: {types:?}"
+        );
+    }
+    assert_one_approved_auth(&purchase_id, 185).await;
+    assert_invariants_clean().await;
+}
 
 /// Spec §10 idempotency (1): every registered crash point, recover, same end state.
 #[tokio::test]
