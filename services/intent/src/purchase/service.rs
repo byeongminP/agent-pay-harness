@@ -1041,16 +1041,13 @@ impl PurchaseService {
     ) -> Result<PurchaseRecord, PurchaseError> {
         let mut row =
             db::require_row(db::fetch_purchase(tx, input.purchase_id.as_str(), true).await?)?;
+        // Arm A (Q106): persist agent_cart_total_cents while still issuing so
+        // CardBroker can create the card. Do not start checkout until card_issued.
+        if input.attempt_no == row.attempt_no && row.state == PurchaseState::IssuingCard {
+            return self.persist_agent_cart(tx, &mut row, input.body.total_cents).await;
+        }
         if input.attempt_no == row.attempt_no && row.state == PurchaseState::CheckingOut {
-            if let Some(existing) = row.agent_cart_total_cents {
-                if existing != input.body.total_cents {
-                    return Err(PurchaseError::Reason(ReasonCode::InvalidArgument));
-                }
-            } else {
-                row.agent_cart_total_cents = Some(input.body.total_cents);
-                self.write_state(tx, &row, row.state, false).await?;
-            }
-            return Ok(row.record());
+            return self.persist_agent_cart(tx, &mut row, input.body.total_cents).await;
         }
         if input.attempt_no == row.attempt_no + 1
             && matches!(
@@ -1086,6 +1083,25 @@ impl PurchaseService {
             false,
         )
         .await?;
+        Ok(row.record())
+    }
+
+    /// Set `agent_cart_total_cents` without changing state. Used for arm A issue
+    /// (IssuingCard) and for idempotent CheckingOut reports.
+    async fn persist_agent_cart(
+        &self,
+        tx: &impl GenericClient,
+        row: &mut PurchaseRow,
+        total_cents: i64,
+    ) -> Result<PurchaseRecord, PurchaseError> {
+        if let Some(existing) = row.agent_cart_total_cents {
+            if existing != total_cents {
+                return Err(PurchaseError::Reason(ReasonCode::InvalidArgument));
+            }
+        } else {
+            row.agent_cart_total_cents = Some(total_cents);
+            self.write_state(tx, row, row.state, false).await?;
+        }
         Ok(row.record())
     }
 

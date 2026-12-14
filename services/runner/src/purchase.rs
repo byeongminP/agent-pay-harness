@@ -131,7 +131,15 @@ pub async fn run_purchase(
         return outcome;
     }
 
-    let ready = match wait_for_card(intent, &job.purchase_id, job.card_wait).await {
+    let ready = match wait_for_card(
+        intent,
+        &job.purchase_id,
+        job.card_wait,
+        job.arm,
+        &planned.body,
+    )
+    .await
+    {
         Ok(ready) => ready,
         Err(err) => {
             tracing::warn!(purchase_id = %purchase_id, error = %err, "card wait failed");
@@ -204,10 +212,42 @@ async fn wait_for_card(
     intent: &IntentClient,
     purchase_id: &PurchaseId,
     wait: Duration,
+    arm: Arm,
+    proposed: &CartBody,
 ) -> Result<Option<ReadyCard>, RunnerError> {
     let deadline = tokio::time::Instant::now() + wait;
+    let mut reported_agent_cart = false;
     loop {
         let view = intent.get_purchase(purchase_id).await?;
+        // Arm A (Q106): CardBroker will not issue until agent_cart_total_cents
+        // is set. Report the proposed cart while still issuing; checkout starts
+        // only after card_issued via checkout_loop's ReportCheckoutCart.
+        if arm == Arm::A
+            && view.state == PurchaseState::IssuingCard
+            && !reported_agent_cart
+        {
+            match intent
+                .report_checkout_cart(purchase_id, view.attempt_no, proposed)
+                .await
+            {
+                Ok(()) => {
+                    reported_agent_cart = true;
+                    tracing::info!(
+                        purchase_id = %purchase_id,
+                        attempt_no = view.attempt_no,
+                        total_cents = proposed.total_cents,
+                        "reported agent cart so arm A can issue"
+                    );
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        purchase_id = %purchase_id,
+                        error = %err,
+                        "arm A agent cart report while issuing failed; will retry"
+                    );
+                }
+            }
+        }
         if intent::card_state(view.state) || view.state == PurchaseState::AwaitingReceipt {
             tracing::info!(
                 purchase_id = %view.purchase_id,
