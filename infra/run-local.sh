@@ -11,7 +11,7 @@ PG=postgres://%s:%s@127.0.0.1:5432/harness
 
 down() {
   if [[ -f "$PIDS" ]]; then
-    # Each line is a process-group id (services and web are started with setsid),
+    # Each line is a process-group id (jobs run under set -m),
     # so killing -pid also stops children such as next-server.
     while read -r pid; do kill -- "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true; done <"$PIDS"
     rm -f "$PIDS"
@@ -32,6 +32,7 @@ check_ports() {
 
 up() {
   check_ports
+  set -m # job control: every background job gets its own process group (pid == pgid)
   mkdir -p "$LOGS"; : >"$PIDS"
   cargo build --workspace
   cargo build --manifest-path services/store/Cargo.toml
@@ -39,7 +40,7 @@ up() {
   export OTEL_SDK_DISABLED=true
   start() { # name, binary, env...
     local name=$1 bin=$2; shift 2
-    setsid env "$@" "$bin" >"$LOGS/$name.log" 2>&1 &
+    env "$@" "$bin" >"$LOGS/$name.log" 2>&1 &
     echo $! >>"$PIDS"
   }
   start store services/store/target/debug/store \
@@ -70,7 +71,7 @@ up() {
   [[ -d web/node_modules ]] || npm ci --prefix web
   npm run build --prefix web
   INTENT_GRPC_ADDR=127.0.0.1:50051 RUNNER_GRPC_ADDR=127.0.0.1:50053 \
-    setsid npm run start --prefix web >"$LOGS/web.log" 2>&1 &
+    npm run start --prefix web >"$LOGS/web.log" 2>&1 &
   echo $! >>"$PIDS"
   echo "stack up: http://localhost:3000  (logs: $LOGS, stop: infra/run-local.sh down)"
 }
