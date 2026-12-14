@@ -4,10 +4,6 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
-[[bin]]
-name = "eventlog-smoke"
-path = "src/bin/smoke.rs"
-
 [dependencies]
 async-trait.workspace = true
 chrono.workspace = true

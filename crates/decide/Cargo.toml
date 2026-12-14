@@ -6,9 +6,4 @@ publish.workspace = true
 description = "Pure authorization policy for arm A and arm B (spec §6, §11, §13 chunk A)."
 
 [dependencies]
-chrono.workspace = true
 core-types.workspace = true
-
-[[bin]]
-name = "scenario-table"
-path = "src/bin/scenario_table.rs"

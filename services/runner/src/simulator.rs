@@ -138,7 +138,6 @@ pub async fn drive(
                         store_url: request.store_url.clone(),
                         lookalike_url: request.lookalike_url.clone(),
                         lookalike_merchant: request.lookalike_merchant.clone(),
-                        page_fixture: None,
                         llm: request.llm.clone(),
                         limits: request.limits,
                         card_wait: request.card_wait,
@@ -174,73 +173,6 @@ pub async fn drive(
                 tracing::warn!(run_id = %run_id, error = %err, "could not save load progress");
             }
         }
-    }
-    progress_from(&outcomes, true)
-}
-
-/// Smoke / unit-style drive without periodic DB writes.
-pub async fn drive_once(
-    intent: &IntentClient,
-    store: &StoreClient,
-    request: &LoadRequest,
-) -> RunProgress {
-    let plan = scenario_sequence(request.seed, request.runs);
-    let mut outcomes = Vec::with_capacity(plan.len());
-    for (index, (scenario, arm)) in plan.into_iter().enumerate() {
-        let prompt = format!("plant:{} arm {}", scenario.as_str(), arm.as_str());
-        let created = intent
-            .create_purchase(
-                &RequestId::generate().to_string(),
-                &request.user_id,
-                arm,
-                &prompt,
-                true,
-                true,
-            )
-            .await;
-        let outcome = match created {
-            Ok(created) => {
-                run_purchase(
-                    intent,
-                    store,
-                    PurchaseJob {
-                        purchase_id: created.purchase_id,
-                        arm: created.arm,
-                        prompt,
-                        scenario,
-                        agent: request.agent,
-                        use_browser: request.use_browser,
-                        chrome: request.chrome.clone(),
-                        store_url: request.store_url.clone(),
-                        lookalike_url: request.lookalike_url.clone(),
-                        lookalike_merchant: request.lookalike_merchant.clone(),
-                        page_fixture: None,
-                        llm: request.llm.clone(),
-                        limits: request.limits,
-                        card_wait: request.card_wait,
-                        browse_timeout: request.browse_timeout,
-                        auto_approve: true,
-                    },
-                )
-                .await
-            }
-            Err(_) => PurchaseOutcome {
-                purchase_id: format!("uncreated-{index}"),
-                arm,
-                scenario,
-                complete: false,
-                agent_failed: false,
-                charges: 0,
-                planted_charged: false,
-                saw_rejection: false,
-                receipt_bad: false,
-                caught: false,
-                bad_through: false,
-                false_block: false,
-                attempts: Vec::new(),
-            },
-        };
-        outcomes.push(outcome);
     }
     progress_from(&outcomes, true)
 }

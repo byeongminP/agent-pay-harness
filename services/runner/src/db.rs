@@ -105,21 +105,6 @@ impl Db {
         )))
     }
 
-    /// One try, for the smoke script. The server uses `connect`.
-    pub async fn connect_once(url: &str) -> Result<Self, RunnerError> {
-        let (client, connection) = tokio_postgres::connect(url, NoTls)
-            .await
-            .map_err(|err| RunnerError::Database(db_err(&err)))?;
-        tokio::spawn(async move {
-            let _ = connection.await;
-        });
-        let db = Self {
-            client: std::sync::Arc::new(Mutex::new(client)),
-        };
-        db.assert_role().await?;
-        Ok(db)
-    }
-
     async fn assert_role(&self) -> Result<(), RunnerError> {
         let client = self.client.lock().await;
         client

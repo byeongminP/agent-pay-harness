@@ -16,7 +16,6 @@ mod issuer_charge;
 mod serve;
 mod session;
 mod sign;
-mod smoke;
 
 use std::process::ExitCode;
 
@@ -63,32 +62,6 @@ async fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    if flag("--smoke") {
-        return smoke::run(app).await;
-    }
-    if flag("--smoke-lock-drop") {
-        return smoke::lock_drop(app).await;
-    }
-    if flag("--smoke-lock-crash") {
-        return smoke::lock_crash(app).await;
-    }
-    if flag("--smoke-before-charge-drop") {
-        let Some(path) = arg_value("--smoke-before-charge-drop") else {
-            eprintln!("missing path");
-            return ExitCode::from(1);
-        };
-        return smoke::before_charge_drop(app, &path).await;
-    }
-    if flag("--smoke-before-charge-recover") {
-        let Some(path) = arg_value("--smoke-before-charge-recover") else {
-            eprintln!("missing path");
-            return ExitCode::from(1);
-        };
-        return smoke::before_charge_recover(app, &path).await;
-    }
-    if flag("--smoke-checkout-drop") {
-        return smoke::checkout_drop(app).await;
-    }
     match serve::serve(app, addrs).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
@@ -100,14 +73,4 @@ async fn main() -> ExitCode {
 
 fn flag(name: &str) -> bool {
     std::env::args().any(|arg| arg == name)
-}
-
-fn arg_value(name: &str) -> Option<String> {
-    let mut args = std::env::args();
-    while let Some(arg) = args.next() {
-        if arg == name {
-            return args.next();
-        }
-    }
-    None
 }

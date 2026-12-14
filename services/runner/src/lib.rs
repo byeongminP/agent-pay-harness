@@ -20,11 +20,9 @@ mod purchase;
 mod scripted;
 mod server;
 mod simulator;
-mod smoke;
 mod store;
 
 pub use config::Config;
 pub use error::RunnerError;
 pub use scripted::{Scenario, MAX_CHECKOUT_ATTEMPTS};
 pub use server::{probe as server_probe, serve};
-pub use smoke::smoke;
