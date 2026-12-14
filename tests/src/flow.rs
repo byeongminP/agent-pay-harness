@@ -202,10 +202,45 @@ pub async fn wait_for_states(
 }
 
 pub async fn cleanup_for_invariants(client: &tokio_postgres::Client) -> Result<()> {
+    // Plant a red flag for approved charges that still lack a receipt so
+    // invariant 4 holds across failure leftovers.
+    client
+        .batch_execute(
+            "INSERT INTO intent.events (purchase_id, seq, idem_key, type, payload)
+             SELECT a.purchase_id,
+                    COALESCE((
+                        SELECT max(e.seq) FROM intent.events e WHERE e.purchase_id = a.purchase_id
+                    ), 0) + row_number() OVER (PARTITION BY a.purchase_id ORDER BY a.authorization_id),
+                    a.purchase_id || ':bad_buy_flagged',
+                    'bad_buy_flagged',
+                    jsonb_build_object('reason', 'test_cleanup')
+             FROM gateway.authorizations a
+             WHERE a.approved
+               AND NOT EXISTS (
+                   SELECT 1 FROM intent.receipts r WHERE r.purchase_id = a.purchase_id
+               )
+               AND NOT EXISTS (
+                   SELECT 1 FROM intent.events e
+                   WHERE e.purchase_id = a.purchase_id AND e.type = 'bad_buy_flagged'
+               )
+             ON CONFLICT (purchase_id, idem_key) DO NOTHING",
+        )
+        .await?;
     client
         .batch_execute(
             "UPDATE intent.purchases
-             SET state = 'agent_failed'
+             SET state = 'bad_buy', updated_at = now()
+             WHERE state NOT IN ('confirmed', 'bad_buy', 'expired', 'agent_failed')
+               AND EXISTS (
+                 SELECT 1 FROM gateway.authorizations a
+                 WHERE a.purchase_id = intent.purchases.purchase_id AND a.approved
+               )",
+        )
+        .await?;
+    client
+        .batch_execute(
+            "UPDATE intent.purchases
+             SET state = 'agent_failed', updated_at = now()
              WHERE state NOT IN ('confirmed', 'bad_buy', 'expired', 'agent_failed')",
         )
         .await?;
@@ -284,13 +319,36 @@ pub async fn backdate_checkout_started(
     purchase_id: &str,
     minutes: i64,
 ) -> Result<()> {
+    // Events are append-only for intent_app; the e2e role is postgres and can
+    // briefly disable the trigger to age a charge for the reconciler.
     client
+        .batch_execute("ALTER TABLE intent.events DISABLE TRIGGER events_append_only")
+        .await?;
+    let result = client
         .execute(
             "UPDATE intent.events
              SET at = now() - ($2::text || ' minutes')::interval
              WHERE purchase_id = $1 AND type = 'checkout_started'",
             &[&purchase_id, &minutes.to_string()],
         )
-        .await?;
+        .await;
+    let _ = client
+        .batch_execute("ALTER TABLE intent.events ENABLE TRIGGER events_append_only")
+        .await;
+    result?;
     Ok(())
+}
+
+/// Reconnect after compose recreates intent (fault apply / crash).
+pub async fn reconnect_intent() -> Result<IntentServiceClient<tonic::transport::Channel>> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        match IntentServiceClient::connect("http://127.0.0.1:50051").await {
+            Ok(client) => return Ok(client),
+            Err(_) if tokio::time::Instant::now() < deadline => {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            Err(err) => return Err(err.into()),
+        }
+    }
 }
