@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { failuresFor } from "@/lib/fixtures";
 import type { FailureLog, LoadSnapshot } from "@/lib/model";
-import { Chevron, PlayIcon, ShieldOff, ShieldOn } from "./icons";
+import { Chevron, PlayIcon, px, ShieldOff, ShieldOn } from "./icons";
 import { LogCart } from "./ChatView";
 
 export function LoadTest({
@@ -34,7 +34,7 @@ export function LoadTest({
       <div className="col">
         <div className="hdr">
           <button className="back" type="button" aria-label="Back" onClick={onBack}>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <svg style={px(18)} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
               <path d="M15 5l-7 7 7 7" />
             </svg>
           </button>

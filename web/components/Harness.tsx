@@ -1,33 +1,23 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { CANNED_PROMPT } from "@/lib/canned.mjs";
-import type { PurchaseEvent } from "@/lib/events";
+import { useCallback, useEffect, useState } from "react";
+import { CANNED_PURCHASE_ID } from "@/lib/canned.mjs";
 import { doneLoad, modelForScreen } from "@/lib/fixtures";
 import { emptyRunningSnapshot } from "@/lib/load";
 import type { LoadSnapshot, PurchaseCard, ScreenModel } from "@/lib/model";
-import { PasskeyError, requestAssertion } from "@/lib/passkey";
-import { cardFromEvents, transcriptFromEvents } from "@/lib/transcript";
-import { ulid } from "@/lib/ulid";
-import { ChatThread, PurchaseStack } from "./ChatView";
+import { PurchaseStack } from "./ChatView";
+import { ChatReplay } from "./Replay";
 import { InfoPane } from "./InfoPane";
 import { ChartIcon, MicIcon, ReceiptIcon, ShieldOff, ShieldOn } from "./icons";
 import { LoadTest } from "./LoadTest";
 
-function noticeFor(err: unknown): string {
-  if (err instanceof PasskeyError && err.code === "dismissed") return "Approval dismissed";
-  if (err instanceof PasskeyError && err.code === "host") return "Passkeys need a hostname. Use localhost.";
-  if (err instanceof PasskeyError && err.code === "unavailable") return "Passkeys aren't available in this browser.";
-  return "Couldn't complete the passkey prompt. Try again.";
-}
-
 export function Harness({ screen }: { screen: string }) {
   const [state, setState] = useState<ScreenModel>(() => modelForScreen(screen || "01"));
-  const [draft, setDraft] = useState("");
-  const [followId, setFollowId] = useState<string | null>(null);
-  const busy = useRef(false);
-  const prompts = useRef<Record<string, string>>({});
-  const eventsRef = useRef<Map<string, PurchaseEvent[]>>(new Map());
+  const [replayCard, setReplayCard] = useState<PurchaseCard | null>(null);
+  const onPurchase = useCallback(
+    (card: Omit<PurchaseCard, "id"> | null) => setReplayCard(card ? { ...card, id: CANNED_PURCHASE_ID } : null),
+    [],
+  );
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -69,7 +59,7 @@ export function Harness({ screen }: { screen: string }) {
     return () => {
       cancelled = true;
     };
-  }, [state.showExample, followId]);
+  }, [state.showExample]);
 
   useEffect(() => {
     if (state.view !== "load" || !state.load.runId || state.load.phase !== "running") return;
@@ -98,95 +88,6 @@ export function Harness({ screen }: { screen: string }) {
       window.clearInterval(timer);
     };
   }, [state.view, state.load.runId, state.load.phase]);
-
-  useEffect(() => {
-    if (!followId) return;
-    const id = followId;
-    const source = new EventSource(`/api/purchases/${encodeURIComponent(id)}/events`);
-    source.onmessage = (message) => {
-      const event = JSON.parse(message.data) as PurchaseEvent;
-      const list = eventsRef.current.get(id) ?? [];
-      if (!list.some((item) => item.seq === event.seq)) {
-        list.push(event);
-        list.sort((a, b) => a.seq - b.seq);
-        eventsRef.current.set(id, list);
-      }
-      const prompt = prompts.current[id] || CANNED_PROMPT;
-      const chat = transcriptFromEvents(list, prompt);
-      const card = cardFromEvents(id, list);
-      const ui = [...list].reverse().find((item) => item.payload.ui)?.payload.ui;
-      setState((current) => ({
-        ...current,
-        showExample: false,
-        chat,
-        purchases: current.purchases.some((item) => item.id === id)
-          ? current.purchases.map((item) => (item.id === id ? card : item))
-          : [card, ...current.purchases],
-        purchaseId: id,
-        challenge: ui?.webauthn_challenge_b64url ?? current.challenge,
-        mandateId: ui?.mandate_id ?? current.mandateId,
-        signedCartId: ui?.signed_cart_id ?? current.signedCartId,
-      }));
-    };
-    return () => source.close();
-  }, [followId]);
-
-  async function onApprove() {
-    if (busy.current || !state.challenge || !state.purchaseId || !state.mandateId || !state.signedCartId) return;
-    busy.current = true;
-    const purchaseId = state.purchaseId;
-    try {
-      const assertion = await requestAssertion(state.challenge);
-      const res = await fetch(`/api/purchases/${encodeURIComponent(purchaseId)}/sign`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          mandateId: state.mandateId,
-          signedCartId: state.signedCartId,
-          ...assertion,
-        }),
-      });
-      if (!res.ok) throw new PasskeyError("failed");
-      prompts.current[purchaseId] = prompts.current[purchaseId] || CANNED_PROMPT;
-      setState((current) => ({ ...current, notice: null }));
-      setFollowId(purchaseId);
-    } catch (err) {
-      setState((current) => ({ ...current, notice: noticeFor(err) }));
-    } finally {
-      busy.current = false;
-    }
-  }
-
-  async function onSend(text: string) {
-    const prompt = text.trim();
-    if (!prompt || busy.current) return;
-    busy.current = true;
-    setDraft("");
-    setState((current) => ({
-      ...current,
-      view: "chat",
-      infoOpen: false,
-      showExample: false,
-      notice: null,
-      chat: [{ kind: "user", text: prompt }],
-      challenge: null,
-    }));
-    try {
-      const res = await fetch("/api/purchases", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ requestId: `req_${ulid()}`, arm: state.arm, prompt }),
-      });
-      if (!res.ok) throw new Error("create");
-      const body = (await res.json()) as { purchaseId: string };
-      prompts.current[body.purchaseId] = prompt;
-      setFollowId(body.purchaseId);
-    } catch {
-      setState((current) => ({ ...current, notice: "Couldn't start the purchase. Try again." }));
-    } finally {
-      busy.current = false;
-    }
-  }
 
   async function onRun() {
     if (state.load.phase === "running") return;
@@ -221,10 +122,14 @@ export function Harness({ screen }: { screen: string }) {
   }
 
   const phone = state.phone;
+  const stack = [
+    ...(replayCard ? [replayCard] : []),
+    ...state.purchases.filter((item) => item.id !== CANNED_PURCHASE_ID),
+  ];
   return (
     <div className={phone ? "stage phone" : "stage"}>
       {state.view === "chat" ? (
-        <>
+        <div className="view" key="chat">
           <div className="top">
             <button
               className={state.purchasesOpen ? "logo on" : "logo"}
@@ -241,11 +146,7 @@ export function Harness({ screen }: { screen: string }) {
                 type="button"
                 aria-label="Unprotected"
                 aria-pressed={state.arm === "A"}
-                onClick={() =>
-                  setState((current) =>
-                    current.showExample ? { ...modelForScreen("03"), purchasesOpen: current.purchasesOpen } : { ...current, arm: "A" },
-                  )
-                }
+                onClick={() => setState((current) => ({ ...current, arm: "A" }))}
               >
                 <ShieldOff />
               </button>
@@ -254,11 +155,7 @@ export function Harness({ screen }: { screen: string }) {
                 type="button"
                 aria-label="Protected"
                 aria-pressed={state.arm === "B"}
-                onClick={() =>
-                  setState((current) =>
-                    current.showExample ? { ...modelForScreen("01"), purchasesOpen: current.purchasesOpen } : { ...current, arm: "B" },
-                  )
-                }
+                onClick={() => setState((current) => ({ ...current, arm: "B" }))}
               >
                 <ShieldOn />
               </button>
@@ -279,29 +176,19 @@ export function Harness({ screen }: { screen: string }) {
               <div className="rnd av" aria-hidden>M</div>
             </div>
           </div>
-          <PurchaseStack items={state.purchases} hidden={!state.purchasesOpen} />
-          <ChatThread nodes={state.chat} onApprove={onApprove} notice={state.notice} />
-          <form
-            className="input"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void onSend(draft);
-            }}
-          >
+          <PurchaseStack items={stack} hidden={!state.purchasesOpen} />
+          <ChatReplay key={state.arm} arm={state.arm} onPurchase={onPurchase} />
+          <form className="input disabled" onSubmit={(event) => event.preventDefault()} aria-disabled>
             <div className="ic" aria-hidden>+</div>
-            <input
-              aria-label="Message"
-              placeholder="Message"
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-            />
+            <input aria-label="Message" placeholder="Replay only: live requests are disabled" disabled />
             <div className="ic" aria-hidden>
               <MicIcon />
             </div>
           </form>
-          {state.infoOpen ? <InfoPane onClose={() => setState((current) => ({ ...current, infoOpen: false }))} /> : null}
-        </>
+          <InfoPane open={state.infoOpen} onClose={() => setState((current) => ({ ...current, infoOpen: false }))} />
+        </div>
       ) : (
+        <div className="view" key="load">
         <LoadTest
           load={state.load}
           logScenario={state.logScenario}
@@ -323,6 +210,7 @@ export function Harness({ screen }: { screen: string }) {
             }))
           }
         />
+        </div>
       )}
       {state.showExample && !state.load.live ? <div className="ex">Example</div> : null}
     </div>
