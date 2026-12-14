@@ -11,13 +11,28 @@ PG=postgres://%s:%s@127.0.0.1:5432/harness
 
 down() {
   if [[ -f "$PIDS" ]]; then
-    while read -r pid; do kill "$pid" 2>/dev/null || true; done <"$PIDS"
+    # Each line is a process-group id (jobs run under set -m),
+    # so killing -pid also stops children such as next-server.
+    while read -r pid; do kill -- "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true; done <"$PIDS"
     rm -f "$PIDS"
   fi
   docker compose stop postgres >/dev/null 2>&1 || true
 }
 
+check_ports() {
+  local busy=()
+  for port in 5432 3000 50051 50152 50053 50054 8081 8082 8083 8084; do
+    if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then busy+=("$port"); fi
+  done
+  if ((${#busy[@]})); then
+    echo "ports already in use: ${busy[*]}. Stop whatever holds them (try: $0 down, docker compose down) and retry." >&2
+    exit 1
+  fi
+}
+
 up() {
+  check_ports
+  set -m # job control: every background job gets its own process group (pid == pgid)
   mkdir -p "$LOGS"; : >"$PIDS"
   cargo build --workspace
   cargo build --manifest-path services/store/Cargo.toml
