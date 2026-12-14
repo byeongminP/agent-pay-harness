@@ -6,3 +6,5 @@ web/.next
 web/out
 *.env
 !.env.example
+docs/*
+!docs/wireframes/

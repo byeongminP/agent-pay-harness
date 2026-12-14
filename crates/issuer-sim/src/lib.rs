@@ -7,7 +7,7 @@
 //! event to the gateway and then the async `created` / `updated` events. PAN and CVC
 //! stay in memory and out of logs, traces, and webhook bodies.
 //!
-//! Readings the spec left open are documented in `docs/QUESTIONS.md` (Q18–Q23).
+//! Readings the spec left open are noted inline where they apply.
 
 mod config;
 mod crypto;

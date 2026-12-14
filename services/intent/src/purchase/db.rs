@@ -657,9 +657,11 @@ fn summarize_purchase(row: &PurchaseRow, payload_json: &str) -> (String, String,
     (title, amount_label, status_label, tone)
 }
 
-/// Fast-path candidates only: purchases waiting on a cart lock, a card or a cancel.
-/// Ones parked at checkout or retrying are re-attached by the durability sweep, so
-/// they must not slow the 200ms loop down.
+/// Fast-path candidates only: purchases waiting on a cart lock, a card or a cancel,
+/// plus ones at checkout, retrying or awaiting a receipt that are flagged bad buy,
+/// so a flagged card is canceled within the 200ms loop rather than at the next sweep.
+/// Unflagged checkout/retrying purchases are re-attached by the durability sweep and
+/// must stay out of this list, or the loop re-drives them and slows the load runs.
 pub(crate) async fn list_candidates(
     client: &impl GenericClient,
     owner: &str,
@@ -671,7 +673,17 @@ pub(crate) async fn list_candidates(
              FROM intent.purchases
              WHERE state NOT IN ('confirmed', 'bad_buy', 'expired', 'agent_failed')
                AND (lease_owner IS NULL OR lease_owner = $1 OR lease_until < now())
-               AND state IN ('locking_cart', 'issuing_card', 'canceling_card')
+               AND (
+                 state IN ('locking_cart', 'issuing_card', 'canceling_card')
+                 OR (
+                   state IN ('checking_out', 'retrying', 'awaiting_receipt')
+                   AND EXISTS (
+                     SELECT 1 FROM intent.events e
+                     WHERE e.purchase_id = intent.purchases.purchase_id
+                       AND e.type = 'bad_buy_flagged'
+                   )
+                 )
+               )
              ORDER BY updated_at ASC
              LIMIT $2",
             &[&owner, &limit],

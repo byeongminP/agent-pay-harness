@@ -56,7 +56,7 @@ impl LocalStack {
                 "-f",
                 "docker-compose.yml",
                 "-f",
-                "infra/compose.test.yml",
+                "deploy/compose.test.yml",
                 "-p",
                 "harness-test",
                 "up",
