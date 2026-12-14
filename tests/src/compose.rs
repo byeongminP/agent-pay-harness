@@ -1,7 +1,10 @@
 //! Compose test profile. No Toxiproxy (spec §10, §14).
 
+use crate::crash_matrix::service_for;
 use crate::faults::FaultSpec;
 use anyhow::{anyhow, Context, Result};
+use faults::FaultPlan;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::Duration;
@@ -40,10 +43,35 @@ impl Compose {
         Ok(())
     }
 
-    /// Apply FAULT=, STORE_FAULT, and SIM_FAULT and recreate the Rust processes.
+    /// Apply FAULT=, STORE_FAULT, and SIM_FAULT and recreate only the processes
+    /// that need the new env. Avoid recreating intent when clearing a runner
+    /// crash so the in-memory sim issuer keeps issued cards (spec §8).
     pub fn apply(&mut self, spec: FaultSpec) -> Result<()> {
         spec.validate()?;
+        let services = services_to_recreate(&self.spec, &spec);
         self.spec = spec;
+        if services.is_empty() {
+            return Ok(());
+        }
+        let mut args = vec![
+            "up",
+            "-d",
+            "--no-build",
+            "--no-deps",
+            "--force-recreate",
+            "--wait",
+            "--wait-timeout",
+            "120",
+        ];
+        args.extend(services.iter().copied());
+        self.run_slice(&args)
+            .context("recreate services with fault env")?;
+        Ok(())
+    }
+
+    /// Force-recreate the Rust processes with the current fault env (e.g. after
+    /// Postgres returns so connection pools reconnect).
+    pub fn recreate_rust(&mut self) -> Result<()> {
         self.run([
             "up",
             "-d",
@@ -58,7 +86,7 @@ impl Compose {
             "runner",
             "store",
         ])
-        .context("recreate services with fault env")?;
+        .context("recreate rust services")?;
         Ok(())
     }
 
@@ -103,6 +131,10 @@ impl Compose {
     }
 
     fn run<const N: usize>(&self, args: [&str; N]) -> Result<()> {
+        self.run_slice(&args)
+    }
+
+    fn run_slice(&self, args: &[&str]) -> Result<()> {
         let output = self
             .command(args)
             .output()
@@ -113,14 +145,14 @@ impl Compose {
 
     fn output<const N: usize>(&self, args: [&str; N]) -> Result<String> {
         let output = self
-            .command(args)
+            .command(&args)
             .output()
             .context("spawn docker compose")?;
         check_status(&output, "docker compose")?;
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     }
 
-    fn command<const N: usize>(&self, args: [&str; N]) -> Command {
+    fn command(&self, args: &[&str]) -> Command {
         let mut cmd = Command::new("docker");
         cmd.current_dir(&self.root);
         cmd.args([
@@ -150,6 +182,30 @@ impl Compose {
         );
         cmd
     }
+}
+
+fn services_to_recreate(old: &FaultSpec, new: &FaultSpec) -> Vec<&'static str> {
+    let mut services = BTreeSet::new();
+    for spec in [old, new] {
+        if !spec.fault.is_empty() {
+            if let Ok(plan) = FaultPlan::parse(&spec.fault) {
+                for point in faults::FaultPoint::all() {
+                    if plan.action(*point).is_some() {
+                        services.insert(service_for(*point));
+                    }
+                }
+            } else {
+                services.extend(["intent", "gateway", "runner", "store"]);
+            }
+        }
+        if spec.store.is_some() {
+            services.insert("store");
+        }
+        if spec.sim.is_some() {
+            services.insert("intent");
+        }
+    }
+    services.into_iter().collect()
 }
 
 fn run_docker(args: &[&str]) -> Result<String> {

@@ -1093,7 +1093,7 @@ async fn failure_postgres_down_gateway_declines() {
     // Recreate Rust processes so pools recover after the stop.
     guard
         .compose()
-        .apply(FaultSpec::none())
+        .recreate_rust()
         .expect("recreate after postgres");
     let client = invariants::connect().await.expect("postgres");
     flow::cleanup_for_invariants(&client)
