@@ -203,6 +203,7 @@ pub async fn run_purchase(
         &job.purchase_id,
         job.card_wait,
         job.arm,
+        scenario,
         &planned.body,
     )
     .await
@@ -280,6 +281,7 @@ async fn wait_for_card(
     purchase_id: &PurchaseId,
     wait: Duration,
     arm: Arm,
+    scenario: Scenario,
     proposed: &CartBody,
 ) -> Result<Option<ReadyCard>, RunnerError> {
     let deadline = tokio::time::Instant::now() + wait;
@@ -293,8 +295,11 @@ async fn wait_for_card(
             && view.state == PurchaseState::IssuingCard
             && !reported_agent_cart
         {
+            // The agent's own cart is what it will check out (a planted mistake
+            // included), not the signed cart. Arm A's card limit follows it.
+            let agent_cart = checkout_cart(scenario, view.attempt_no, proposed);
             match intent
-                .report_checkout_cart(purchase_id, view.attempt_no, proposed)
+                .report_checkout_cart(purchase_id, view.attempt_no, &agent_cart)
                 .await
             {
                 Ok(()) => {
@@ -302,7 +307,7 @@ async fn wait_for_card(
                     tracing::info!(
                         purchase_id = %purchase_id,
                         attempt_no = view.attempt_no,
-                        total_cents = proposed.total_cents,
+                        total_cents = agent_cart.total_cents,
                         "reported agent cart so arm A can issue"
                     );
                 }

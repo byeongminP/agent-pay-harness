@@ -3,8 +3,8 @@
   "runs": 1000,
   "agent": "scripted",
   "issuer": "sim",
-  "run_id": "run_01M9SNJ2GEZSEPNQR49JEEGB7B",
-  "arm_a_bad_through": 14,
+  "run_id": "run_01M9SPNAJ0XAR0HQZN211G3X2S",
+  "arm_a_bad_through": 39,
   "arm_a_false_blocks": 0,
   "arm_b_bad_through": 0,
   "arm_b_false_blocks": 0,
@@ -12,7 +12,7 @@
     {
       "arm": "A",
       "total": 8,
-      "caught": 8,
+      "caught": 0,
       "scenario": "cheaper_pizza"
     },
     {
@@ -72,7 +72,7 @@
     {
       "arm": "A",
       "total": 17,
-      "caught": 17,
+      "caught": 0,
       "scenario": "promo_not_applied"
     },
     {
