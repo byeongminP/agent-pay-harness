@@ -24,10 +24,7 @@ pub use checkout::{CheckoutHttpRequest, CheckoutHttpResponse};
 pub use decide::{Decide, DecideInput, Decision};
 pub use errors::{amount_mismatch_reason, ReasonCode};
 pub use events::{EventType, ScopeKind};
-pub use examples::{
-    canned_card_id, tonys, TonysExample, CANNED_AUTHORIZATION_ID, CANNED_CVC, CANNED_EXP_MONTH,
-    CANNED_EXP_YEAR, CANNED_LAST4, CANNED_PAN, PLACEHOLDER_STORE_SIGNATURE,
-};
+pub use examples::{tonys, TonysExample, CANNED_PAN, PLACEHOLDER_STORE_SIGNATURE};
 pub use idempotency::{card_idempotency_key, checkout_key, IdempotencyError};
 pub use ids::{
     IdError, MandateId, MerchantId, OpaqueId, OrderId, PurchaseId, RequestId, RunId, SignedCartId,

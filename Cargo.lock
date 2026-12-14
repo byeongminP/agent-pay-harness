@@ -3283,7 +3283,6 @@ dependencies = [
 name = "rpc"
 version = "0.1.0"
 dependencies = [
- "bytes",
  "core-types",
  "prost",
  "protoc-bin-vendored",
@@ -3351,11 +3350,9 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "tokio-postgres",
- "tokio-stream",
  "tonic",
  "tonic-health",
  "tracing",
- "tracing-subscriber",
  "zeroize",
 ]
 
@@ -4132,7 +4129,6 @@ dependencies = [
  "opentelemetry",
  "opentelemetry-otlp",
  "opentelemetry_sdk",
- "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
 ]
