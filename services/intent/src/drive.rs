@@ -2,6 +2,7 @@
 
 use core_types::PurchaseState;
 use eventlog::{DecisionSource, PgEventLog, SweepLoop};
+use faults::FaultPoint;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -53,6 +54,10 @@ async fn tick(
 ) -> Result<(), crate::purchase::PurchaseError> {
     let ids = purchases.list_sweep_candidates(50).await?;
     for id in ids {
+        if let Err(dropped) = faults::hit(FaultPoint::AfterSweepClaimed).await {
+            tracing::warn!(purchase_id = %id, error = %dropped, "sweep claim dropped");
+            continue;
+        }
         let _ = purchases.resume(&id).await;
         let _ = advance_cards(purchases, cards, &id).await;
     }

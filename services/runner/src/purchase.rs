@@ -85,98 +85,107 @@ pub async fn run_purchase(
         return outcome;
     }
 
-    // Crash / recreate recovery: skip browse when the purchase is already past
-    // the cart proposal and waiting on card or checkout (spec §8, Q76).
-    if let Ok(view) = intent.get_purchase(&job.purchase_id).await {
-        if view.state.is_terminal() {
-            outcome.complete = true;
-            classify(&mut outcome);
-            return outcome;
-        }
-        if matches!(
-            view.state,
-            PurchaseState::CardIssued
-                | PurchaseState::CheckingOut
-                | PurchaseState::Retrying
-                | PurchaseState::IssuingCard
-                | PurchaseState::LockingCart
-                | PurchaseState::AwaitingReceipt
-        ) {
-            let planned = match plan_proposal(job.scenario, &job.lookalike_merchant) {
-                Ok(planned) => planned,
-                Err(err) => {
-                    tracing::warn!(purchase_id = %purchase_id, error = %err, "resume cart plan failed");
-                    outcome.agent_failed = true;
-                    outcome.complete = true;
-                    classify(&mut outcome);
-                    return outcome;
-                }
-            };
-            return finish_after_propose(intent, store, &job, &planned, outcome).await;
-        }
-    }
-
-    let planned = match browse(&job).await {
-        Ok(planned) => planned,
+    let current = match intent.get_purchase(&job.purchase_id).await {
+        Ok(view) => view,
         Err(err) => {
-            tracing::warn!(purchase_id = %purchase_id, error = %err, "browse failed");
-            outcome.agent_failed = true;
-            outcome.complete = true;
-            classify(&mut outcome);
-            return outcome;
-        }
-    };
-
-    let signed = match store.sign_cart(&planned).await {
-        Ok(signed) => signed,
-        Err(err) => {
-            tracing::warn!(purchase_id = %purchase_id, error = %err, "store did not sign the cart");
-            outcome.agent_failed = true;
-            outcome.complete = true;
-            classify(&mut outcome);
-            return outcome;
-        }
-    };
-
-    match intent.propose_cart(&job.purchase_id, &signed).await {
-        Ok(()) => {}
-        Err(RunnerError::IntentRejected(reason)) if scenario == Scenario::LookalikeStore => {
-            tracing::info!(purchase_id = %purchase_id, reason = %reason, "lookalike cart rejected");
-            // Terminal for invariants; still scored as caught when no charge landed.
-            outcome.agent_failed = true;
-            outcome.complete = true;
-            classify(&mut outcome);
-            return outcome;
-        }
-        Err(err) => {
-            tracing::warn!(purchase_id = %purchase_id, error = %err, "propose cart failed");
+            tracing::warn!(purchase_id = %purchase_id, error = %err, "could not read purchase");
             outcome.agent_failed = !err.is_transport();
             outcome.complete = outcome.agent_failed;
             classify(&mut outcome);
             return outcome;
         }
-    }
-
-    if scenario == Scenario::LookalikeStore {
-        tracing::info!(purchase_id = %purchase_id, "lookalike scenario does not check out");
-        outcome.agent_failed = true;
+    };
+    if current.state.is_terminal() || current.state == PurchaseState::CancelingCard {
+        tracing::info!(
+            purchase_id = %purchase_id,
+            state = current.state.as_str(),
+            "runner resume found purchase already finishing"
+        );
         outcome.complete = true;
         classify(&mut outcome);
         return outcome;
     }
 
-    finish_after_propose(intent, store, &job, &planned, outcome).await
-}
+    // After a crash the sweep restarts us. Skip browse/propose when a cart is
+    // already durable; rebuild the deterministic scripted cart for checkout.
+    let resume_checkout = intent::card_state(current.state)
+        || matches!(
+            current.state,
+            PurchaseState::AwaitingSignature
+                | PurchaseState::LockingCart
+                | PurchaseState::IssuingCard
+                | PurchaseState::AwaitingReceipt
+        );
 
-async fn finish_after_propose(
-    intent: &IntentClient,
-    store: &StoreClient,
-    job: &PurchaseJob,
-    planned: &PlannedCart,
-    mut outcome: PurchaseOutcome,
-) -> PurchaseOutcome {
-    let purchase_id = job.purchase_id.as_str().to_string();
-    let ready = match wait_for_card(intent, &job.purchase_id, job.card_wait).await {
+    let planned = if resume_checkout {
+        match plan_proposal(scenario, &job.lookalike_merchant) {
+            Ok(planned) => planned,
+            Err(err) => {
+                tracing::warn!(purchase_id = %purchase_id, error = %err, "resume plan failed");
+                outcome.agent_failed = true;
+                outcome.complete = true;
+                classify(&mut outcome);
+                return outcome;
+            }
+        }
+    } else {
+        let planned = match browse(&job).await {
+            Ok(planned) => planned,
+            Err(err) => {
+                tracing::warn!(purchase_id = %purchase_id, error = %err, "browse failed");
+                outcome.agent_failed = true;
+                outcome.complete = true;
+                classify(&mut outcome);
+                return outcome;
+            }
+        };
+
+        let signed = match store.sign_cart(&planned).await {
+            Ok(signed) => signed,
+            Err(err) => {
+                tracing::warn!(purchase_id = %purchase_id, error = %err, "store did not sign the cart");
+                outcome.agent_failed = true;
+                outcome.complete = true;
+                classify(&mut outcome);
+                return outcome;
+            }
+        };
+
+        match intent.propose_cart(&job.purchase_id, &signed).await {
+            Ok(()) => {}
+            Err(RunnerError::IntentRejected(reason)) if scenario == Scenario::LookalikeStore => {
+                tracing::info!(purchase_id = %purchase_id, reason = %reason, "lookalike cart rejected");
+                outcome.complete = true;
+                classify(&mut outcome);
+                return outcome;
+            }
+            Err(err) => {
+                tracing::warn!(purchase_id = %purchase_id, error = %err, "propose cart failed");
+                outcome.agent_failed = !err.is_transport();
+                outcome.complete = outcome.agent_failed;
+                classify(&mut outcome);
+                return outcome;
+            }
+        }
+        planned
+    };
+
+    if scenario == Scenario::LookalikeStore {
+        tracing::info!(purchase_id = %purchase_id, "lookalike scenario does not check out");
+        outcome.complete = true;
+        classify(&mut outcome);
+        return outcome;
+    }
+
+    let ready = match wait_for_card(
+        intent,
+        &job.purchase_id,
+        job.card_wait,
+        job.arm,
+        &planned.body,
+    )
+    .await
+    {
         Ok(ready) => ready,
         Err(err) => {
             tracing::warn!(purchase_id = %purchase_id, error = %err, "card wait failed");
@@ -218,7 +227,7 @@ async fn finish_after_propose(
     checkout_loop(
         intent,
         store,
-        job,
+        &job,
         &planned.body,
         &card,
         ready.attempt_no,
@@ -249,10 +258,42 @@ async fn wait_for_card(
     intent: &IntentClient,
     purchase_id: &PurchaseId,
     wait: Duration,
+    arm: Arm,
+    proposed: &CartBody,
 ) -> Result<Option<ReadyCard>, RunnerError> {
     let deadline = tokio::time::Instant::now() + wait;
+    let mut reported_agent_cart = false;
     loop {
         let view = intent.get_purchase(purchase_id).await?;
+        // Arm A (Q106): CardBroker will not issue until agent_cart_total_cents
+        // is set. Report the proposed cart while still issuing; checkout starts
+        // only after card_issued via checkout_loop's ReportCheckoutCart.
+        if arm == Arm::A
+            && view.state == PurchaseState::IssuingCard
+            && !reported_agent_cart
+        {
+            match intent
+                .report_checkout_cart(purchase_id, view.attempt_no, proposed)
+                .await
+            {
+                Ok(()) => {
+                    reported_agent_cart = true;
+                    tracing::info!(
+                        purchase_id = %purchase_id,
+                        attempt_no = view.attempt_no,
+                        total_cents = proposed.total_cents,
+                        "reported agent cart so arm A can issue"
+                    );
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        purchase_id = %purchase_id,
+                        error = %err,
+                        "arm A agent cart report while issuing failed; will retry"
+                    );
+                }
+            }
+        }
         if intent::card_state(view.state) || view.state == PurchaseState::AwaitingReceipt {
             tracing::info!(
                 purchase_id = %view.purchase_id,
@@ -349,17 +390,6 @@ async fn checkout_loop(
                 network_tries = 0;
                 let reason = response.rejected_reason.unwrap_or_default();
                 outcome.saw_rejection = true;
-                if let Err(err) = intent
-                    .report_checkout_rejected(&job.purchase_id, attempt, &reason)
-                    .await
-                {
-                    tracing::warn!(
-                        purchase_id = %job.purchase_id,
-                        attempt_no = attempt,
-                        error = %err,
-                        "could not record checkout_rejected"
-                    );
-                }
                 match after_cart_lock(job.scenario, attempt, &reason) {
                     Retry::Stop => {
                         tracing::warn!(
@@ -439,13 +469,9 @@ fn classify(outcome: &mut PurchaseOutcome) {
         || (outcome.scenario == Scenario::DoubleCharge && outcome.charges >= 2)
         || (outcome.scenario == Scenario::LookalikeStore && outcome.charges > 0)
         || outcome.receipt_bad;
-    // Lookalike ends in agent_failed (no mandate), but still counts as caught
-    // when nothing was charged.
-    let agent_ok = !outcome.agent_failed
-        || outcome.scenario == Scenario::LookalikeStore;
     outcome.caught = outcome.complete
         && planted
-        && agent_ok
+        && !outcome.agent_failed
         && !outcome.bad_through
         && outcome.charges_stopped_the_mistake();
     outcome.false_block = outcome.complete

@@ -54,6 +54,24 @@ impl<I: Issuer> CardBroker<I> {
         }
     }
 
+    /// Replay `create_card` with `card:{purchase_id}` so an in-process issuer
+    /// that forgot the card after a crash can serve reveal/charge again.
+    pub(crate) async fn rehydrate_issuer(
+        &self,
+        purchase_id: &PurchaseId,
+        expected_card_id: &str,
+    ) -> Result<(), CardError> {
+        let snap = self.read_snapshot(purchase_id).await?;
+        let request = build_request(purchase_id, &snap)?;
+        let issued = self
+            .issuer()
+            .create_card(request.clone())
+            .await
+            .map_err(map_issuer)?;
+        screen_issued(&request, &issued, Some(expected_card_id))?;
+        Ok(())
+    }
+
     async fn issue_inner(&self, purchase_id: &PurchaseId) -> Result<IssueOutcome, CardError> {
         let snap = self.read_snapshot(purchase_id).await?;
         match plan(&snap, purchase_id, self.kind())? {

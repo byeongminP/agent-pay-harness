@@ -1,10 +1,12 @@
 //! Compose test profile. No Toxiproxy (spec §10, §14).
+//!
+//! When `HARNESS_E2E_LOCAL=1` (or `HARNESS_E2E_MODE=local`), Rust services run
+//! as host binaries against Docker Postgres. That avoids compose-bridge
+//! forwarding failures on some Cloud Agent VMs (QUESTIONS Q118).
 
-use crate::crash_matrix::service_for;
 use crate::faults::FaultSpec;
+use crate::local::{self, LocalStack};
 use anyhow::{anyhow, Context, Result};
-use faults::FaultPlan;
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::Duration;
@@ -14,13 +16,21 @@ pub const PROJECT: &str = "harness-test";
 pub struct Compose {
     root: PathBuf,
     spec: FaultSpec,
+    local: Option<LocalStack>,
 }
 
 impl Compose {
     pub fn new(root: impl Into<PathBuf>) -> Self {
+        let root = root.into();
+        let local = if local::enabled() {
+            Some(LocalStack::new(&root).expect("local stack"))
+        } else {
+            None
+        };
         Self {
-            root: root.into(),
+            root,
             spec: FaultSpec::none(),
+            local,
         }
     }
 
@@ -35,20 +45,65 @@ impl Compose {
         &self.spec
     }
 
-    /// Build and start the test profile with no faults armed.
+    pub fn is_local(&self) -> bool {
+        self.local.is_some()
+    }
+
+    /// Start the test profile with no faults armed.
+    ///
+    /// Local mode: Docker Postgres + host binaries.
+    /// Compose mode: existing images (`--no-build`). Set `HARNESS_E2E_BUILD=1`
+    /// to force `--build`.
     pub fn up(&mut self) -> Result<()> {
         self.spec = FaultSpec::none();
-        self.run(["up", "-d", "--build", "--wait", "--wait-timeout", "600"])
-            .context("docker compose up (test profile)")?;
+        if let Some(stack) = self.local.as_mut() {
+            LocalStack::up_postgres(&self.root)?;
+            // Stop leftover compose app containers so ports are free.
+            let _ = Command::new("docker")
+                .current_dir(&self.root)
+                .args([
+                    "compose",
+                    "-f",
+                    "docker-compose.yml",
+                    "-f",
+                    "infra/compose.test.yml",
+                    "-p",
+                    PROJECT,
+                    "stop",
+                    "intent",
+                    "gateway",
+                    "runner",
+                    "store",
+                    "web",
+                    "otel-collector",
+                ])
+                .status();
+            stack.spec = FaultSpec::none();
+            stack.start_all()?;
+            // Tiny HTTP stub for /api/health on :3000 (smoke test only).
+            spawn_web_stub();
+            return Ok(());
+        }
+        let build = std::env::var_os("HARNESS_E2E_BUILD").is_some();
+        if build {
+            self.run(["up", "-d", "--build", "--wait", "--wait-timeout", "600"])
+                .context("docker compose up (test profile, build)")?;
+        } else {
+            self.run(["up", "-d", "--no-build", "--wait", "--wait-timeout", "600"])
+                .context("docker compose up (test profile)")?;
+        }
         Ok(())
     }
 
-    /// Apply FAULT=, STORE_FAULT, and SIM_FAULT and recreate only the processes
-    /// that need the new env. Avoid recreating intent when clearing a runner
-    /// crash so the in-memory sim issuer keeps issued cards (spec §8).
+    /// Apply FAULT=, STORE_FAULT, and SIM_FAULT and recreate the Rust processes.
     pub fn apply(&mut self, spec: FaultSpec) -> Result<()> {
         spec.validate()?;
-        let services = services_to_recreate(&self.spec, &spec);
+        if let Some(stack) = self.local.as_mut() {
+            let result = stack.apply(spec.clone());
+            self.spec = spec;
+            return result;
+        }
+        let services = crate::local::services_for_docker(&self.spec, &spec);
         self.spec = spec;
         if services.is_empty() {
             return Ok(());
@@ -69,9 +124,11 @@ impl Compose {
         Ok(())
     }
 
-    /// Force-recreate the Rust processes with the current fault env (e.g. after
-    /// Postgres returns so connection pools reconnect).
+    /// Force-recreate Rust processes (e.g. after Postgres returns so pools reconnect).
     pub fn recreate_rust(&mut self) -> Result<()> {
+        if let Some(stack) = self.local.as_mut() {
+            return stack.apply(self.spec.clone());
+        }
         self.run([
             "up",
             "-d",
@@ -101,10 +158,16 @@ impl Compose {
     }
 
     pub fn config(&self) -> Result<String> {
+        if self.local.is_some() {
+            return Ok("local-mode\n".into());
+        }
         self.output(["config"]).context("docker compose config")
     }
 
     pub fn service_env(&self, service: &str) -> Result<Vec<String>> {
+        if let Some(stack) = self.local.as_ref() {
+            return stack.service_env(service);
+        }
         let id = self
             .output(["ps", "-q", service])
             .with_context(|| format!("container id for {service}"))?;
@@ -123,11 +186,42 @@ impl Compose {
     }
 
     pub fn parse_faults(&self, service: &str) -> Result<String> {
+        if let Some(stack) = self.local.as_ref() {
+            return stack.parse_faults(service);
+        }
         let binary = service;
         let text = self
             .output(["exec", "-T", service, binary, "--parse-faults"])
             .with_context(|| format!("{service} --parse-faults"))?;
         Ok(text.trim().to_string())
+    }
+
+    /// Recent logs for one service.
+    pub fn logs(&self, service: &str, tail: usize) -> Result<String> {
+        if self.local.is_some() {
+            let path = stack_log_path(&self.root, service);
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            let lines: Vec<_> = text.lines().rev().take(tail).collect();
+            return Ok(lines.into_iter().rev().collect::<Vec<_>>().join("\n"));
+        }
+        self.output([
+            "logs",
+            "--no-color",
+            "--tail",
+            &tail.to_string(),
+            service,
+        ])
+        .with_context(|| format!("logs for {service}"))
+    }
+
+    /// True when a service recently printed `FAULT crash at <point>`.
+    pub fn saw_crash(&self, service: &str, point: &str) -> Result<bool> {
+        if let Some(stack) = self.local.as_ref() {
+            return stack.saw_crash(service, point);
+        }
+        let logs = self.logs(service, 400)?;
+        let needle = format!("FAULT crash at {point}");
+        Ok(logs.contains(&needle))
     }
 
     fn run<const N: usize>(&self, args: [&str; N]) -> Result<()> {
@@ -184,28 +278,31 @@ impl Compose {
     }
 }
 
-fn services_to_recreate(old: &FaultSpec, new: &FaultSpec) -> Vec<&'static str> {
-    let mut services = BTreeSet::new();
-    for spec in [old, new] {
-        if !spec.fault.is_empty() {
-            if let Ok(plan) = FaultPlan::parse(&spec.fault) {
-                for point in faults::FaultPoint::all() {
-                    if plan.action(*point).is_some() {
-                        services.insert(service_for(*point));
-                    }
-                }
-            } else {
-                services.extend(["intent", "gateway", "runner", "store"]);
-            }
+fn stack_log_path(root: &Path, service: &str) -> PathBuf {
+    root.join("target/e2e-local-logs").join(format!("{service}.log"))
+}
+
+fn spawn_web_stub() {
+    // Best-effort: only needed for the smoke test's /api/health check.
+    std::thread::spawn(|| {
+        use std::io::{Read, Write};
+        let listener = match std::net::TcpListener::bind("127.0.0.1:3000") {
+            Ok(l) => l,
+            Err(_) => return,
+        };
+        let body = br#"{"status":"ok","service":"web"}"#;
+        let header = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        for mut stream in listener.incoming().flatten() {
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf);
+            let _ = stream.write_all(header.as_bytes());
+            let _ = stream.write_all(body);
+            let _ = stream.flush();
         }
-        if spec.store.is_some() {
-            services.insert("store");
-        }
-        if spec.sim.is_some() {
-            services.insert("intent");
-        }
-    }
-    services.into_iter().collect()
+    });
 }
 
 fn run_docker(args: &[&str]) -> Result<String> {

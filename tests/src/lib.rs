@@ -11,6 +11,7 @@ pub mod faults;
 pub mod flow;
 pub mod http;
 pub mod invariants;
+pub mod local;
 pub mod passkey;
 
 use std::sync::{Mutex, OnceLock};

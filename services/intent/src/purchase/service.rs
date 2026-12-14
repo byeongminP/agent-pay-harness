@@ -335,6 +335,7 @@ impl PurchaseService {
                         progressed,
                     })
                 } else {
+                    // Card issue is driven by `drive::run` after resume returns.
                     db::clear_lease(&tx, purchase_id, &self.config.lease_owner).await?;
                     tx.commit().await?;
                     Ok(ResumeResult {
@@ -343,15 +344,22 @@ impl PurchaseService {
                     })
                 }
             }
-            // Runner crash / recreate leaves these mid-flight. Re-invite StartPurchase
-            // so checkout resumes with the same attempt key (spec §8).
             PurchaseState::CardIssued
             | PurchaseState::CheckingOut
             | PurchaseState::Retrying => {
                 tx.commit().await?;
-                let purchase = self.reinvite_runner(purchase_id).await?;
+                let purchase = self.ensure_checkout_runner(purchase_id).await?;
                 Ok(ResumeResult {
+                    progressed: true,
                     purchase,
+                })
+            }
+            PurchaseState::AwaitingReceipt | PurchaseState::CancelingCard => {
+                // Receipt post and card cancel are owned by the runner / drive loop.
+                db::clear_lease(&tx, purchase_id, &self.config.lease_owner).await?;
+                tx.commit().await?;
+                Ok(ResumeResult {
+                    purchase: row.record(),
                     progressed: false,
                 })
             }
@@ -566,8 +574,8 @@ impl PurchaseService {
         Ok(record)
     }
 
-    /// Re-invite the runner for a purchase already past signing (crash recovery).
-    async fn reinvite_runner(
+    /// Re-attach the runner after a crash once the card is ready for checkout.
+    async fn ensure_checkout_runner(
         &self,
         purchase_id: &PurchaseId,
     ) -> Result<PurchaseRecord, PurchaseError> {
@@ -578,7 +586,6 @@ impl PurchaseService {
             row.state,
             PurchaseState::CardIssued | PurchaseState::CheckingOut | PurchaseState::Retrying
         ) {
-            db::clear_lease(&tx, purchase_id, &self.config.lease_owner).await?;
             tx.commit().await?;
             return Ok(row.record());
         }
@@ -597,12 +604,20 @@ impl PurchaseService {
             prompt,
             simulated: row.simulated,
         };
+        self.write_state(&tx, &row, row.state, true).await?;
         let record = row.record();
-        db::clear_lease(&tx, purchase_id, &self.config.lease_owner).await?;
         tx.commit().await?;
         if let Err(err) = self.runner.start_purchase(request).await {
-            tracing::warn!(purchase_id = %purchase_id, error = %err, "runner reinvite failed");
+            tracing::warn!(
+                purchase_id = %purchase_id,
+                error = %err,
+                "checkout runner start failed"
+            );
         }
+        let mut client = self.pool.get().await?;
+        let tx = client.transaction().await?;
+        db::clear_lease(&tx, purchase_id, &self.config.lease_owner).await?;
+        tx.commit().await?;
         Ok(record)
     }
 
@@ -1083,7 +1098,7 @@ impl PurchaseService {
         .await?;
         let record = row.record();
         tx.commit().await?;
-        hit(faults::FaultPoint::AfterCardRequested).await?;
+        // Q108: I3 hits `after:card_requested` immediately before create_card.
         Ok(record)
     }
 
@@ -1134,16 +1149,13 @@ impl PurchaseService {
     ) -> Result<PurchaseRecord, PurchaseError> {
         let mut row =
             db::require_row(db::fetch_purchase(tx, input.purchase_id.as_str(), true).await?)?;
+        // Arm A (Q106): persist agent_cart_total_cents while still issuing so
+        // CardBroker can create the card. Do not start checkout until card_issued.
+        if input.attempt_no == row.attempt_no && row.state == PurchaseState::IssuingCard {
+            return self.persist_agent_cart(tx, &mut row, input.body.total_cents).await;
+        }
         if input.attempt_no == row.attempt_no && row.state == PurchaseState::CheckingOut {
-            if let Some(existing) = row.agent_cart_total_cents {
-                if existing != input.body.total_cents {
-                    return Err(PurchaseError::Reason(ReasonCode::InvalidArgument));
-                }
-            } else {
-                row.agent_cart_total_cents = Some(input.body.total_cents);
-                self.write_state(tx, &row, row.state, false).await?;
-            }
-            return Ok(row.record());
+            return self.persist_agent_cart(tx, &mut row, input.body.total_cents).await;
         }
         if input.attempt_no == row.attempt_no + 1
             && matches!(
@@ -1179,6 +1191,25 @@ impl PurchaseService {
             false,
         )
         .await?;
+        Ok(row.record())
+    }
+
+    /// Set `agent_cart_total_cents` without changing state. Used for arm A issue
+    /// (IssuingCard) and for idempotent CheckingOut reports.
+    async fn persist_agent_cart(
+        &self,
+        tx: &impl GenericClient,
+        row: &mut PurchaseRow,
+        total_cents: i64,
+    ) -> Result<PurchaseRecord, PurchaseError> {
+        if let Some(existing) = row.agent_cart_total_cents {
+            if existing != total_cents {
+                return Err(PurchaseError::Reason(ReasonCode::InvalidArgument));
+            }
+        } else {
+            row.agent_cart_total_cents = Some(total_cents);
+            self.write_state(tx, row, row.state, false).await?;
+        }
         Ok(row.record())
     }
 
