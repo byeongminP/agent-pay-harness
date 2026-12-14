@@ -141,6 +141,11 @@ impl Drop for Restore<'_> {
         if self.armed {
             let _ = self.compose.apply(FaultSpec::none());
             let _ = self.compose.start_postgres();
+            // Local mode: ensure host binaries are stopped when the test ends.
+            if self.compose.is_local() {
+                // apply(none) already restarted clean; leave them up for the next test
+                // under compose_lock. Nothing else to do.
+            }
         }
     }
 }

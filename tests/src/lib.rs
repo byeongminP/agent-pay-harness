@@ -10,6 +10,7 @@ pub mod crash_matrix;
 pub mod faults;
 pub mod http;
 pub mod invariants;
+pub mod local;
 pub mod passkey;
 
 use std::sync::{Mutex, OnceLock};
