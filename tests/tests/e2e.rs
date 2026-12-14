@@ -920,13 +920,18 @@ async fn idempotency_crash_matrix_end_state() {
     let mut intent = IntentServiceClient::connect("http://127.0.0.1:50051")
         .await
         .expect("intent");
-    let (user_id, mut passkey) = register_user(&mut intent, "Crash Matrix")
+    let mut user = register_user(&mut intent, "Crash Matrix")
         .await
         .expect("register");
 
-    let baseline = run_arm_b_purchase(&mut intent, &user_id, &mut passkey, Duration::from_secs(90))
-        .await
-        .expect("clean baseline");
+    let baseline = run_arm_b_purchase(
+        &mut intent,
+        &user.user_id,
+        &mut user.passkey,
+        Duration::from_secs(90),
+    )
+    .await
+    .expect("clean baseline");
     assert_eq!(
         baseline.state,
         PurchaseState::Confirmed,
@@ -953,7 +958,7 @@ async fn idempotency_crash_matrix_end_state() {
         let mut intent = connect_intent().await.expect("intent after arm");
         let request_id = RequestId::generate();
         let (purchase_id, fault_still_armed) =
-            match create_arm_b_with_request(&mut intent, &user_id, &request_id).await {
+            match create_arm_b_with_request(&mut intent, &user.user_id, &request_id).await {
                 Ok(id) => (id, true),
                 Err(err) => {
                     // after:purchase_created can kill intent after the row commits.
@@ -964,7 +969,7 @@ async fn idempotency_crash_matrix_end_state() {
                         .expect("clear fault after create failure");
                     tokio::time::sleep(Duration::from_secs(2)).await;
                     intent = connect_intent().await.expect("intent after create fail");
-                    let id = create_arm_b_with_request(&mut intent, &user_id, &request_id)
+                    let id = create_arm_b_with_request(&mut intent, &user.user_id, &request_id)
                         .await
                         .unwrap_or_else(|err| {
                             panic!("idempotent create after clear {}: {err:#}", point.fault_env)
@@ -976,7 +981,7 @@ async fn idempotency_crash_matrix_end_state() {
         let end = recover_arm_b(
             guard.compose(),
             &mut intent,
-            &mut passkey,
+            &mut user.passkey,
             &purchase_id,
             &point,
             fault_still_armed,
@@ -1021,27 +1026,6 @@ async fn connect_intent() -> anyhow::Result<IntentServiceClient<tonic::transport
             Err(err) => return Err(err.into()),
         }
     }
-}
-
-async fn register_user(
-    intent: &mut IntentServiceClient<tonic::transport::Channel>,
-    display_name: &str,
-) -> anyhow::Result<(String, SoftwarePasskey)> {
-    let begin = intent
-        .begin_registration(BeginRegistrationRequest {
-            display_name: display_name.into(),
-        })
-        .await?
-        .into_inner();
-    let mut passkey = SoftwarePasskey::from_env()?;
-    let credential_json = passkey.register_ceremony(&begin.ceremony_json)?;
-    intent
-        .finish_registration(FinishRegistrationRequest {
-            user_id: begin.user_id.clone(),
-            credential_json,
-        })
-        .await?;
-    Ok((begin.user_id, passkey))
 }
 
 async fn create_arm_b(
