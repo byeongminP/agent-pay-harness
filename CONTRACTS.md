@@ -24,7 +24,7 @@ The browser never calls gRPC. Next.js will consume the intent `WatchPurchase` st
 
 `proto/harness.proto`, package `harness.v1`. Generated code is `crates/rpc`. Field numbers are frozen.
 
-Services: `IntentService`, `RunnerService`, `StoreService`, `GatewayService`. Each stub also serves the standard gRPC health service.
+Services: `IntentService`, `RunnerService`, `StoreService`, `GatewayService`. Each process also serves the standard gRPC health service.
 
 W3 (contract-change) added, without renumbering existing fields:
 
@@ -36,13 +36,13 @@ W3 (contract-change) added, without renumbering existing fields:
 | Intent | `CreatePurchase.defer_runner` | Load owns the purchase loop; skip `StartPurchase` |
 | Runner | `GetLoadRun` / `ListLoadRuns` | Read `runner.load_runs` for the load screen |
 
-`ARM_UNSPECIFIED` and `PURCHASE_STATE_UNSPECIFIED` are invalid. Real servers reject them. Stubs are stateless and return the canned Tony's purchase.
+`ARM_UNSPECIFIED` and `PURCHASE_STATE_UNSPECIFIED` are invalid. Real servers reject them.
 
 Checkout is HTTP, not gRPC. `LockCart` is the store gRPC. The checkout JSON has `checkout_key`, `purchase_id`, `items`, `tax_cents`, `promo`, `total_cents`, `currency`. It has no `arm` and no `signed_cart_id`. Extra fields are ignored and must not be trusted.
 
 A cart-lock refusal is HTTP 200 with `rejected_reason` set to `cart_mismatch` or `missing_lock` and `order_id` null. The same `checkout_key` returns that same body. A network failure is not 200.
 
-`POST /stripe/realtime-authorization` returns `{"approved": false}` or `{"approved": true}` and nothing else in the stub. Async `POST /stripe/webhook` returns 200 with an empty body. Chunk E follows Stripe's schema once a webhook secret is set.
+`POST /stripe/realtime-authorization` returns `{"approved": false}` or `{"approved": true}`. Async `POST /stripe/webhook` returns 200 with an empty body.
 
 ## Ids
 
@@ -70,7 +70,7 @@ Cart and receipt signatures are standard base64 (with padding) of the raw 64-byt
 
 `expires_at` in canonical JSON is UTC with second precision: `YYYY-MM-DDTHH:MM:SSZ`. Mandate TTL is 10 minutes. A non-zero subsecond is rejected.
 
-Canned Tony's mandate hash: `cff372aa5ae9d6834890abaeb3406214d81b04c3ac292209a2757beb64ef2463`. Challenge: `z_Nyqlrp1oNIkKuus0BiFNgbBMOsKSIJonV762TvJGM`. The canned store signature is 64 zero bytes and does not verify. `intent --print-canned` prints the canonical JSON.
+Canned Tony's mandate hash: `cff372aa5ae9d6834890abaeb3406214d81b04c3ac292209a2757beb64ef2463`. Challenge: `z_Nyqlrp1oNIkKuus0BiFNgbBMOsKSIJonV762TvJGM`. The canned store signature is 64 zero bytes and does not verify.
 
 ## Purchase states
 
@@ -142,10 +142,6 @@ Call `faults::hit(FaultPoint::...)`. The closed set is `FaultPoint::all()`. Addi
 ## Scenario mix per 10,000 runs
 
 Promo not applied 240, wrong pizza 180, cheaper pizza 150, lookalike store 130, double charge 60, injected page 50, clean 9190. Other run sizes use `scenario_counts`, largest remainder, deterministic. `runner.load_runs.scenario_mix` is that JSON object. `per_scenario` is an array of `{scenario, arm, caught, total}`.
-
-## Stubs
-
-`stubs/` is what Compose runs. Responses are canned and not persisted. `GetCard` returns PAN `0000000000000000` and CVC `000`. Do not log that response. Wave 2 replaces the processes. Until then, do not point Compose at unfinished services.
 
 ## Schema split
 

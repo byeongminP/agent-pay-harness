@@ -1,5 +1,4 @@
-import { rememberPurchase } from "@/lib/cache";
-import { createPurchase, GrpcError, listPurchases } from "@/lib/grpc";
+import { createPurchase, listPurchases } from "@/lib/grpc";
 import { ensureSession, sessionCookie } from "@/lib/session";
 import type { Arm } from "@/lib/events";
 
@@ -17,9 +16,8 @@ export async function GET(request: Request) {
     const { session } = await ensureSession(request.headers.get("cookie"));
     const purchases = await listPurchases(session.userId, 40);
     return json({ purchases }, 200, sessionCookie(session));
-  } catch (err) {
-    const message = err instanceof GrpcError ? "unavailable" : "unavailable";
-    return json({ error: message }, 503);
+  } catch {
+    return json({ error: "unavailable" }, 503);
   }
 }
 
@@ -46,12 +44,6 @@ export async function POST(request: Request) {
     if (created.purchaseId && !session.purchaseIds.includes(created.purchaseId)) {
       session.purchaseIds.push(created.purchaseId);
     }
-    rememberPurchase({
-      purchaseId: created.purchaseId,
-      userId: session.userId,
-      arm: created.arm,
-      prompt,
-    });
     return json(
       {
         purchaseId: created.purchaseId,
@@ -62,8 +54,7 @@ export async function POST(request: Request) {
       200,
       sessionCookie(session),
     );
-  } catch (err) {
-    const message = err instanceof GrpcError ? "unavailable" : "unavailable";
-    return json({ error: message }, 503);
+  } catch {
+    return json({ error: "unavailable" }, 503);
   }
 }

@@ -5,11 +5,6 @@ use core_types::{
 };
 use std::time::Duration;
 
-/// The 14 purchase states frozen on [`PurchaseState`].
-pub fn frozen_states() -> &'static [PurchaseState] {
-    PurchaseState::all()
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PurchaseRecord {
     pub purchase_id: PurchaseId,
@@ -80,8 +75,6 @@ pub struct PurchaseSummaryRow {
 pub struct ProposeCart {
     pub purchase_id: PurchaseId,
     pub cart: SignedCart,
-    /// Parsed cart stored in `signed_carts.cart_json`.
-    pub cart_json: serde_json::Value,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,7 +124,6 @@ pub struct CheckoutCart {
 pub struct PostReceipt {
     pub purchase_id: PurchaseId,
     pub receipt: Receipt,
-    pub receipt_json: serde_json::Value,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -11,17 +11,8 @@ pub const PLACEHOLDER_STORE_SIGNATURE: &str =
     "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==";
 
 pub const CANNED_PAN: &str = "0000000000000000";
-pub const CANNED_CVC: &str = "000";
-pub const CANNED_LAST4: &str = "0000";
-pub const CANNED_EXP_MONTH: u32 = 12;
-pub const CANNED_EXP_YEAR: u32 = 2030;
-pub const CANNED_AUTHORIZATION_ID: &str = "iauth_canned_tonys";
 
 const ULID: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
-
-pub fn canned_card_id() -> &'static str {
-    "ic_canned_tonys"
-}
 
 #[derive(Debug, Clone)]
 pub struct TonysExample {

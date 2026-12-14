@@ -38,7 +38,6 @@ pub fn parse_propose(request: &ProposeCartRequest) -> Result<ProposeCart, Purcha
     let cart = parse_proto_cart(proto)?;
     Ok(ProposeCart {
         purchase_id,
-        cart_json: verify::stored_cart_json(&cart),
         cart,
     })
 }
@@ -133,11 +132,9 @@ pub fn parse_receipt(request: &PostReceiptRequest) -> Result<PostReceipt, Purcha
         proto.store_signature.clone(),
     )
     .map_err(PurchaseError::Reason)?;
-    let receipt_json = verify::stored_receipt_json(&receipt);
     Ok(PostReceipt {
         purchase_id,
         receipt,
-        receipt_json,
     })
 }
 

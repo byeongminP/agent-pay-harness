@@ -8,7 +8,6 @@ use core_types::{LLM_STEP_RETRIES, LLM_STEP_TIMEOUT};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -65,8 +64,6 @@ pub struct LlmClient {
     api_key: Option<String>,
     limits: LlmLimits,
     cache: std::sync::Arc<Mutex<HashMap<String, Cached>>>,
-    hits: std::sync::Arc<AtomicU64>,
-    misses: std::sync::Arc<AtomicU64>,
 }
 
 impl LlmClient {
@@ -88,21 +85,7 @@ impl LlmClient {
             api_key,
             limits,
             cache: std::sync::Arc::new(Mutex::new(HashMap::new())),
-            hits: std::sync::Arc::new(AtomicU64::new(0)),
-            misses: std::sync::Arc::new(AtomicU64::new(0)),
         })
-    }
-
-    pub fn limits(&self) -> LlmLimits {
-        self.limits
-    }
-
-    pub fn cache_hits(&self) -> u64 {
-        self.hits.load(Ordering::Relaxed)
-    }
-
-    pub fn cache_misses(&self) -> u64 {
-        self.misses.load(Ordering::Relaxed)
     }
 
     pub fn has_key(&self) -> bool {
@@ -122,7 +105,6 @@ impl LlmClient {
             .ok()
             .and_then(|guard| guard.get(&cache_key).cloned())
         {
-            self.hits.fetch_add(1, Ordering::Relaxed);
             tracing::info!(model = %self.model, "llm cache hit");
             return Ok(LlmReply {
                 cache_key,
@@ -139,7 +121,6 @@ impl LlmClient {
             .ok_or_else(|| {
                 RunnerError::Llm("LLM_API_KEY is not set; scripted mode does not need it".into())
             })?;
-        self.misses.fetch_add(1, Ordering::Relaxed);
         tracing::info!(model = %self.model, "llm cache miss");
         let body = serde_json::json!({
             "model": self.model,

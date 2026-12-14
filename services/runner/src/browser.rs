@@ -139,17 +139,6 @@ impl Session {
     }
 }
 
-/// Open a URL, shrink the accessibility tree, and close the browser.
-pub async fn snapshot_url(
-    url: &str,
-    chrome: Option<&std::path::Path>,
-) -> Result<String, RunnerError> {
-    let session = Session::launch(url, chrome).await?;
-    let text = session.shrunk().await;
-    session.close().await;
-    text
-}
-
 fn snap_node(node: &chromiumoxide::cdp::browser_protocol::accessibility::AxNode) -> AxSnap {
     AxSnap {
         id: json_string(&node.node_id),

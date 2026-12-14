@@ -5,50 +5,22 @@ use tokio::net::TcpStream;
 
 pub struct HttpResponse {
     pub status: u16,
-    pub headers: String,
     pub body: String,
 }
 
-pub async fn http(
-    addr: SocketAddr,
-    method: &str,
-    path: &str,
-    extra_headers: &[(&str, &str)],
-    body: Option<&[u8]>,
-) -> Result<HttpResponse, String> {
-    let ip = if addr.ip().is_unspecified() {
-        "127.0.0.1".to_string()
-    } else {
-        addr.ip().to_string()
-    };
-    let mut request = format!("{method} {path} HTTP/1.1\r\nHost: {ip}\r\nConnection: close\r\n");
-    for (name, value) in extra_headers {
-        request.push_str(name);
-        request.push_str(": ");
-        request.push_str(value);
-        request.push_str("\r\n");
-    }
-    if let Some(body) = body {
-        request.push_str(&format!("Content-Length: {}\r\n", body.len()));
-    }
-    request.push_str("\r\n");
+pub async fn get(addr: SocketAddr, path: &str) -> Result<HttpResponse, String> {
+    let request = format!(
+        "GET {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+        addr.ip()
+    );
     let exchange = async {
-        let mut stream = TcpStream::connect(SocketAddr::new(
-            ip.parse().map_err(|err| format!("{err}"))?,
-            addr.port(),
-        ))
-        .await
-        .map_err(|err| err.to_string())?;
+        let mut stream = TcpStream::connect(addr)
+            .await
+            .map_err(|err| err.to_string())?;
         stream
             .write_all(request.as_bytes())
             .await
             .map_err(|err| err.to_string())?;
-        if let Some(body) = body {
-            stream
-                .write_all(body)
-                .await
-                .map_err(|err| err.to_string())?;
-        }
         let mut buf = Vec::new();
         stream
             .read_to_end(&mut buf)
@@ -71,20 +43,8 @@ pub async fn http(
         .map_err(|err| err.to_string())?;
     Ok(HttpResponse {
         status,
-        headers: head.to_string(),
         body: body.to_string(),
     })
-}
-
-pub fn header<'a>(headers: &'a str, name: &str) -> Option<&'a str> {
-    for line in headers.lines() {
-        if let Some((key, value)) = line.split_once(':') {
-            if key.eq_ignore_ascii_case(name) {
-                return Some(value.trim());
-            }
-        }
-    }
-    None
 }
 
 pub fn snippet(text: &str) -> String {

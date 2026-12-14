@@ -294,7 +294,6 @@ async fn drive_purchase(
             store_url: app.config.store_http_url.clone(),
             lookalike_url: app.config.lookalike_http_url.clone(),
             lookalike_merchant: app.config.lookalike_merchant_id.clone(),
-            page_fixture: None,
             llm: Some(llm),
             limits: app.config.llm_limits,
             card_wait: app.config.card_wait,

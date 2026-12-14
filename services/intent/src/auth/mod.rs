@@ -3,16 +3,6 @@
 //! Register and login use `webauthn-rs` passkey ceremonies. Ceremony state is
 //! held in memory, keyed by user id, because the frozen schema has no table for
 //! it. A restart drops in-flight ceremonies; finish then fails closed.
-//!
-//! Mandate signing is the same credential. [`Auth::begin_mandate_assertion`]
-//! builds the browser options whose challenge is the raw 32-byte mandate hash.
-//! [`Auth::verify_mandate_assertion`] checks that assertion and advances
-//! `sign_count`. Chunk I2 should call those two and should not verify WebAuthn
-//! itself.
-//!
-//! The parent crate (`services/intent`) is owned by the integration agent.
-//! This directory is `mod auth`. The dependency lines that crate needs are in
-//! `docs/QUESTIONS.md` (Q18).
 
 mod error;
 mod passkey;
@@ -29,11 +19,11 @@ use webauthn_rs::prelude::{
 };
 
 pub use error::{grpc_status, AuthError};
-pub use passkey::{passkey_signature_json, sign_count_accepted};
+pub use passkey::sign_count_accepted;
 pub use store::{AuthStore, CredentialRecord, PostgresAuthStore};
 
 use passkey::{
-    assertion_credential, ceremony_with_challenge, check_assertion_fields, credential_id_text,
+    assertion_credential, check_assertion_fields, credential_id_text,
     decode_credential_id, parse_origin, parse_user_id, passkey_from_bytes, passkey_to_bytes,
     passkey_with_counter, require_challenge, sign_count_u32, state_with_challenge,
     validate_display_name, webauthn_failed, webauthn_user_handle,
@@ -128,7 +118,6 @@ enum Pending {
 
 struct LoadedPasskey {
     credential_id: String,
-    sign_count: u32,
     passkey: Passkey,
 }
 
@@ -298,37 +287,6 @@ where
         self.commit_counter(&user_id, result).await?;
         tracing::info!(user_id = %user_id, "passkey login accepted");
         Ok(user_id)
-    }
-
-    /// Browser options for signing a mandate. `challenge` is the raw SHA-256
-    /// of the mandate JCS (32 bytes), not the hex or base64 form.
-    ///
-    /// No ceremony is stored. The challenge is the mandate hash, which the
-    /// caller already has, and [`Self::verify_mandate_assertion`] rebuilds the
-    /// check state from that same hash.
-    pub async fn begin_mandate_assertion(
-        &self,
-        user_id: &str,
-        challenge: &[u8],
-    ) -> Result<String, AuthError> {
-        require_challenge(challenge)?;
-        let user_id = parse_user_id(user_id)?;
-        let loaded = self.load_passkeys(user_id.as_str()).await?;
-        if loaded.is_empty() {
-            return Err(AuthError::NotFound);
-        }
-        let passkeys = loaded
-            .iter()
-            .map(|row| row.passkey.clone())
-            .collect::<Vec<_>>();
-        let (ceremony, _state) = self
-            .webauthn
-            .start_passkey_authentication(&passkeys)
-            .map_err(|err| {
-                tracing::error!(error = %err, "could not start mandate assertion");
-                AuthError::Internal
-            })?;
-        ceremony_with_challenge(&ceremony, challenge)
     }
 
     /// Verify an assertion over `challenge` and advance `sign_count`.
@@ -567,7 +525,6 @@ fn decode_record(record: CredentialRecord) -> Result<LoadedPasskey, AuthError> {
     let passkey = passkey_with_counter(&passkey, sign_count)?;
     Ok(LoadedPasskey {
         credential_id: record.credential_id,
-        sign_count,
         passkey,
     })
 }

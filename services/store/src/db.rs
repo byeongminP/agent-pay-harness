@@ -374,69 +374,6 @@ impl Db {
         order_from_row(row)
     }
 
-    pub async fn count_orders(&self, purchase_id: &str) -> Result<i64, AppError> {
-        let client = self.client.lock().await;
-        let row = client
-            .query_one(
-                "SELECT count(*)::bigint FROM store.orders WHERE purchase_id = $1",
-                &[&purchase_id],
-            )
-            .await
-            .map_err(AppError::internal)?;
-        Ok(row.get(0))
-    }
-
-    pub async fn count_locks(&self, purchase_id: &str) -> Result<i64, AppError> {
-        let client = self.client.lock().await;
-        let row = client
-            .query_one(
-                "SELECT count(*)::bigint FROM store.cart_locks WHERE purchase_id = $1",
-                &[&purchase_id],
-            )
-            .await
-            .map_err(AppError::internal)?;
-        Ok(row.get(0))
-    }
-
-    pub async fn assert_signed_cart_immutable(
-        &self,
-        id: &str,
-        signature: &str,
-    ) -> Result<(), String> {
-        let client = self.client.lock().await;
-        for sql in [
-            "UPDATE store.signed_carts SET total_cents = 0 WHERE signed_cart_id = $1",
-            "DELETE FROM store.signed_carts WHERE signed_cart_id = $1",
-        ] {
-            match client.execute(sql, &[&id]).await {
-                Ok(rows) => {
-                    return Err(format!("mutation succeeded ({rows} rows): {sql}"));
-                }
-                Err(err) => {
-                    let detail = err
-                        .as_db_error()
-                        .map(|db| db.message().to_string())
-                        .unwrap_or_else(|| err.to_string());
-                    let msg = detail.to_lowercase();
-                    if !msg.contains("permission") && !msg.contains("immutable") {
-                        return Err(format!("unexpected mutation error: {detail}"));
-                    }
-                }
-            }
-        }
-        let row = client
-            .query_one(
-                "SELECT store_signature FROM store.signed_carts WHERE signed_cart_id = $1",
-                &[&id],
-            )
-            .await
-            .map_err(|err| err.to_string())?;
-        let got: String = row.get(0);
-        if got != signature {
-            return Err("signed cart signature changed".into());
-        }
-        Ok(())
-    }
 }
 
 const ORDER_COLS: &str =

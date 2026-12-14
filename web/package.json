@@ -5,8 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start -H 0.0.0.0 -p 3000",
-    "mock": "node mock/server.mjs"
+    "start": "next start -H 0.0.0.0 -p 3000"
   },
   "dependencies": {
     "@grpc/grpc-js": "^1.12.6",

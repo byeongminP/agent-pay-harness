@@ -63,30 +63,6 @@ impl Config {
             browse_timeout: LLM_RUN_TIMEOUT,
         })
     }
-
-    /// Endpoints for one smoke process. No API key and no browser.
-    pub fn for_smoke(intent_grpc_url: String, store_http_url: String) -> Self {
-        Self {
-            grpc_addr: SocketAddr::from(([127, 0, 0, 1], 0)),
-            http_addr: SocketAddr::from(([127, 0, 0, 1], 0)),
-            database_url: String::new(),
-            intent_grpc_url,
-            intent_http_url: "http://127.0.0.1:8081".into(),
-            store_http_url,
-            lookalike_http_url: None,
-            lookalike_merchant_id: "tonys-pizzeria".into(),
-            user_id: core_types::tonys().user_id.as_str().into(),
-            agent: AgentKind::Scripted,
-            use_browser: false,
-            chrome_path: None,
-            llm_api_key: None,
-            llm_base_url: "http://127.0.0.1:9".into(),
-            llm_model: "gpt-4o-mini".into(),
-            llm_limits: LlmLimits::default(),
-            card_wait: Duration::from_secs(5),
-            browse_timeout: Duration::from_secs(5),
-        }
-    }
 }
 
 pub fn env_or(name: &str, default: &str) -> String {

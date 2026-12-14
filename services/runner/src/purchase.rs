@@ -46,7 +46,6 @@ pub struct PurchaseJob {
     pub store_url: String,
     pub lookalike_url: Option<String>,
     pub lookalike_merchant: String,
-    pub page_fixture: Option<String>,
     pub llm: Option<LlmClient>,
     pub limits: LlmLimits,
     pub card_wait: Duration,
@@ -584,11 +583,7 @@ async fn browse_scripted(job: &PurchaseJob) -> Result<PlannedCart, RunnerError> 
 }
 
 async fn browse_llm(job: &PurchaseJob, llm: &LlmClient) -> Result<PlannedCart, RunnerError> {
-    let session = if job.page_fixture.is_none() {
-        Some(Session::launch(&job.store_url, job.chrome.as_deref()).await?)
-    } else {
-        None
-    };
+    let session = Session::launch(&job.store_url, job.chrome.as_deref()).await?;
     let mut tokens = 0u32;
     let limits = job.limits;
     let result = async {
@@ -598,15 +593,7 @@ async fn browse_llm(job: &PurchaseJob, llm: &LlmClient) -> Result<PlannedCart, R
                     "llm run exceeded its token limit".into(),
                 ));
             }
-            let page = if let Some(fixture) = &job.page_fixture {
-                fixture.clone()
-            } else {
-                session
-                    .as_ref()
-                    .ok_or_else(|| RunnerError::Browser("browser session missing".into()))?
-                    .shrunk()
-                    .await?
-            };
+            let page = session.shrunk().await?;
             let reply = complete_with_retries(llm, &job.prompt, &page).await?;
             tokens = tokens.saturating_add(reply.prompt_tokens + reply.completion_tokens);
             match parse_action(&reply.content)? {
@@ -615,15 +602,11 @@ async fn browse_llm(job: &PurchaseJob, llm: &LlmClient) -> Result<PlannedCart, R
                     return Ok(planned);
                 }
                 ModelAction::Click(selector) => {
-                    if let Some(session) = &session {
-                        session.click(&selector).await?;
-                    }
+                    session.click(&selector).await?;
                     llm.remember(&reply);
                 }
                 ModelAction::Type { selector, text } => {
-                    if let Some(session) = &session {
-                        session.type_text(&selector, &text).await?;
-                    }
+                    session.type_text(&selector, &text).await?;
                     llm.remember(&reply);
                 }
                 ModelAction::Navigate(url) => {
@@ -633,9 +616,7 @@ async fn browse_llm(job: &PurchaseJob, llm: &LlmClient) -> Result<PlannedCart, R
                             "llm navigation left the store origin".into(),
                         ));
                     }
-                    if let Some(session) = &session {
-                        session.navigate(&url).await?;
-                    }
+                    session.navigate(&url).await?;
                     llm.remember(&reply);
                 }
             }
@@ -650,9 +631,7 @@ async fn browse_llm(job: &PurchaseJob, llm: &LlmClient) -> Result<PlannedCart, R
         ))
     }
     .await;
-    if let Some(session) = session {
-        session.close().await;
-    }
+    session.close().await;
     result
 }
 

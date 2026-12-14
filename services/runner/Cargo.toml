@@ -28,10 +28,8 @@ telemetry.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-postgres.workspace = true
-tokio-stream.workspace = true
 tonic.workspace = true
 tonic-health.workspace = true
 tracing.workspace = true
-tracing-subscriber.workspace = true
 zeroize = "1"
 chromiumoxide = { version = "0.9.1", default-features = false, features = ["bytes"] }

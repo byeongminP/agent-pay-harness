@@ -9,13 +9,6 @@
 
 #![forbid(unsafe_code)]
 
-mod scenarios;
-
-pub use scenarios::{
-    scenario_rows, Scenario, ScenarioRow, CHEAPER_PIZZA_CENTS, PROMO_DROPPED_CENTS,
-    SCENARIO_LOOKALIKE_MERCHANT, SIGNED_TOTAL_CENTS,
-};
-
 use core_types::{
     amount_mismatch_reason, Arm, CardStatus, Decide, DecideInput, Decision, ReasonCode,
 };

@@ -102,5 +102,3 @@ export function emptyRunningSnapshot(runs: number): LoadSnapshot {
     live: true,
   };
 }
-
-export { SCENARIO_UI };

@@ -105,21 +105,6 @@ impl Db {
         )))
     }
 
-    /// One try, for the smoke script. The server uses `connect`.
-    pub async fn connect_once(url: &str) -> Result<Self, RunnerError> {
-        let (client, connection) = tokio_postgres::connect(url, NoTls)
-            .await
-            .map_err(|err| RunnerError::Database(db_err(&err)))?;
-        tokio::spawn(async move {
-            let _ = connection.await;
-        });
-        let db = Self {
-            client: std::sync::Arc::new(Mutex::new(client)),
-        };
-        db.assert_role().await?;
-        Ok(db)
-    }
-
     async fn assert_role(&self) -> Result<(), RunnerError> {
         let client = self.client.lock().await;
         client
@@ -212,29 +197,6 @@ impl Db {
             .await
             .map_err(|err| RunnerError::Database(db_err(&err)))?;
         Ok(())
-    }
-
-    pub async fn load_run_mix(&self, run_id: &str) -> Result<Option<String>, RunnerError> {
-        let client = self.client.lock().await;
-        let rows = client
-            .query(
-                "SELECT scenario_mix::text, finished_at IS NOT NULL
-                 FROM runner.load_runs WHERE run_id = $1",
-                &[&run_id],
-            )
-            .await
-            .map_err(|err| RunnerError::Database(db_err(&err)))?;
-        let Some(row) = rows.first() else {
-            return Ok(None);
-        };
-        let mix: String = row.get(0);
-        let finished: bool = row.get(1);
-        if !finished {
-            return Err(RunnerError::Database(
-                "load run was not marked finished".into(),
-            ));
-        }
-        Ok(Some(mix))
     }
 
     pub async fn get_run(&self, run_id: &str) -> Result<Option<LoadRunRow>, RunnerError> {

@@ -56,10 +56,6 @@ impl GrpcCartLocker {
                 .map_err(|err| PurchaseError::Db(format!("store connect: {err}")))?;
         Ok(Self { client })
     }
-
-    pub fn from_client(client: rpc::v1::store_service_client::StoreServiceClient<Channel>) -> Self {
-        Self { client }
-    }
 }
 
 #[async_trait]
@@ -117,12 +113,6 @@ impl GrpcRunner {
                 .await
                 .map_err(|err| PurchaseError::Db(format!("runner connect: {err}")))?;
         Ok(Self { client })
-    }
-
-    pub fn from_client(
-        client: rpc::v1::runner_service_client::RunnerServiceClient<Channel>,
-    ) -> Self {
-        Self { client }
     }
 }
 

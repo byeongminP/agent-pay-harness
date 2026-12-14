@@ -1,4 +1,4 @@
-export type UiLine = { name: string; amount_cents: number };
+type UiLine = { name: string; amount_cents: number };
 
 export type UiPayload = {
   title?: string;

@@ -136,10 +136,6 @@ impl PgPool {
 }
 
 impl Pooled {
-    pub fn break_conn(&mut self) {
-        self.broken = true;
-    }
-
     pub async fn query(
         &mut self,
         sql: &str,
@@ -170,17 +166,6 @@ impl Pooled {
         self.finish(result)
     }
 
-    pub async fn batch(&mut self, sql: &str) -> Result<(), DbError> {
-        let result = {
-            let Some(client) = self.client.as_mut() else {
-                self.broken = true;
-                return Err(DbError::Unavailable("connection closed".into()));
-            };
-            tokio::time::timeout(CLIENT_QUERY_WAIT, client.batch_execute(sql)).await
-        };
-        self.finish(result)
-    }
-
     fn finish<T>(
         &mut self,
         result: Result<Result<T, tokio_postgres::Error>, tokio::time::error::Elapsed>,
@@ -198,73 +183,6 @@ impl Pooled {
                 self.broken = true;
                 Err(DbError::Timeout)
             }
-        }
-    }
-}
-
-pub struct Tx<'a> {
-    pooled: &'a mut Pooled,
-    open: bool,
-}
-
-impl<'a> Tx<'a> {
-    pub async fn begin(pooled: &'a mut Pooled) -> Result<Self, DbError> {
-        pooled.batch("BEGIN").await?;
-        let timeout_ms = GATEWAY_DB_BUDGET.as_millis();
-        if let Err(err) = pooled
-            .batch(&format!("SET LOCAL statement_timeout = '{timeout_ms}ms'"))
-            .await
-        {
-            if pooled.batch("ROLLBACK").await.is_err() {
-                pooled.break_conn();
-            }
-            return Err(err);
-        }
-        Ok(Self { pooled, open: true })
-    }
-
-    pub async fn query(
-        &mut self,
-        sql: &str,
-        params: &[&(dyn ToSql + Sync)],
-    ) -> Result<Vec<Row>, DbError> {
-        self.pooled.query(sql, params).await
-    }
-
-    pub async fn execute(
-        &mut self,
-        sql: &str,
-        params: &[&(dyn ToSql + Sync)],
-    ) -> Result<u64, DbError> {
-        self.pooled.execute(sql, params).await
-    }
-
-    pub async fn commit(mut self) -> Result<(), DbError> {
-        let result = self.pooled.batch("COMMIT").await;
-        self.open = false;
-        if result.is_err() {
-            self.pooled.break_conn();
-        }
-        result
-    }
-
-    pub async fn rollback(mut self) -> Result<(), DbError> {
-        let result = self.pooled.batch("ROLLBACK").await;
-        if result.is_ok() {
-            self.open = false;
-        } else {
-            self.pooled.break_conn();
-        }
-        result
-    }
-}
-
-impl Drop for Tx<'_> {
-    fn drop(&mut self) {
-        if self.open {
-            // An open transaction is not safe to reuse. Closing the session
-            // rolls it back.
-            self.pooled.break_conn();
         }
     }
 }
@@ -454,103 +372,6 @@ async fn load_required(conn: &mut Pooled, authorization_id: &str) -> Result<Auth
     load_authorization(conn, authorization_id)
         .await?
         .ok_or_else(|| DbError::Unavailable("authorization missing after unique conflict".into()))
-}
-
-pub async fn accept_webhook(
-    conn: &mut Pooled,
-    event_id: &str,
-    event_type: &str,
-    authorization_id: Option<&str>,
-    status: Option<&str>,
-    updates_status: bool,
-) -> Result<WebhookAccept, DbError> {
-    let tx = Tx::begin(conn).await?;
-    accept_in_tx(
-        tx,
-        event_id,
-        event_type,
-        authorization_id,
-        status,
-        updates_status,
-    )
-    .await
-}
-
-async fn accept_in_tx(
-    mut tx: Tx<'_>,
-    event_id: &str,
-    event_type: &str,
-    authorization_id: Option<&str>,
-    status: Option<&str>,
-    updates_status: bool,
-) -> Result<WebhookAccept, DbError> {
-    let inserted = tx
-        .query(
-            "INSERT INTO gateway.processed_webhooks (event_id, type) \
-             VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING event_id",
-            &[&event_id, &event_type],
-        )
-        .await?;
-    if inserted.is_empty() {
-        tx.commit().await?;
-        return Ok(WebhookAccept::Duplicate);
-    }
-    if !updates_status {
-        tx.commit().await?;
-        return Ok(WebhookAccept::Processed);
-    }
-    let (Some(authorization_id), Some(status)) = (authorization_id, status) else {
-        tx.rollback().await?;
-        return Err(DbError::Unavailable(
-            "authorization status update is missing ids".into(),
-        ));
-    };
-    let current = tx
-        .query(
-            "SELECT final_status FROM gateway.authorizations \
-             WHERE authorization_id = $1 FOR UPDATE",
-            &[&authorization_id],
-        )
-        .await?;
-    let Some(row) = current.first() else {
-        // Do not remember the event. The realtime decision may not be stored yet.
-        tx.rollback().await?;
-        return Ok(WebhookAccept::AuthorizationNotRecorded);
-    };
-    let current_status: Option<String> = col(row, "final_status")?;
-    if should_apply(current_status.as_deref(), status) {
-        tx.execute(
-            "UPDATE gateway.authorizations SET final_status = $2 WHERE authorization_id = $1",
-            &[&authorization_id, &status],
-        )
-        .await?;
-    }
-    tx.commit().await?;
-    Ok(WebhookAccept::Processed)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WebhookAccept {
-    Processed,
-    Duplicate,
-    AuthorizationNotRecorded,
-}
-
-/// `pending` never replaces a later status. `reversed` may replace `closed`.
-/// Webhook fallback reasons also replace `closed` so lost approvals reach the
-/// reconciler (Q37). Nothing replaces `reversed`.
-fn should_apply(current: Option<&str>, incoming: &str) -> bool {
-    match current {
-        None => true,
-        Some(current) if current == incoming => false,
-        Some("pending") => true,
-        Some("closed") => {
-            incoming == "reversed"
-                || incoming == "webhook_timeout"
-                || incoming == "webhook_error"
-        }
-        Some(_) => false,
-    }
 }
 
 async fn assert_access(conn: &mut Pooled) -> Result<(), DbError> {

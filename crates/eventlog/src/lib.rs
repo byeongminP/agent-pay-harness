@@ -29,14 +29,14 @@ const _: () = {
     assert!(core_types::RECEIPT_FLAG_AFTER.as_secs() == 5 * 60);
 };
 
-pub use append::{ActionOutcome, AppendRequest, AppendResult, EventRecord, PgEventLog};
+pub use append::{AppendRequest, AppendResult, EventRecord, PgEventLog};
 pub use error::EventLogError;
-pub use inbox::{AuthorizationFinal, InboxOutcome, InboxTx, PgInbox};
+pub use inbox::{InboxOutcome, InboxTx, PgInbox};
 pub use lease::{AcquireOutcome, LeaseKeep, RenewOutcome};
 pub use reconcile::{
     classify_final_status, findings_for, missing_receipt, AuthorizationSnapshot, DecisionSource,
     FindingKind, NoDecisions, ReconcileFinding, ReconcilePass, SharedDecisions, StatusAgreement,
 };
-pub use sweep::{idle_loop, ClaimedPurchase, NopDriver, PurchaseDriver, SweepLoop, SweepReport};
+pub use sweep::{ClaimedPurchase, PurchaseDriver, SweepLoop, SweepReport};
 
 pub use core_types::{LEASE_RENEW_INTERVAL, LEASE_TTL, RECEIPT_FLAG_AFTER, SWEEP_INTERVAL};

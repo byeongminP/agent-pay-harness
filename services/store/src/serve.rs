@@ -9,9 +9,7 @@ use rpc::v1::LockCartRequest;
 use std::future::IntoFuture;
 use std::net::SocketAddr;
 use std::process::ExitCode;
-use std::time::Duration;
 use tokio::net::TcpListener;
-use tokio::sync::oneshot;
 use tokio_stream::wrappers::TcpListenerStream;
 use tonic::{Request, Response, Status};
 
@@ -53,50 +51,6 @@ impl StoreService for StoreGrpc {
             Err(err) => Err(err.into_status()),
         }
     }
-}
-
-pub struct Server {
-    pub http: SocketAddr,
-    pub grpc: SocketAddr,
-    shutdown: Option<oneshot::Sender<()>>,
-    task: tokio::task::JoinHandle<Result<(), String>>,
-}
-
-impl Server {
-    pub async fn stop(mut self) {
-        if let Some(tx) = self.shutdown.take() {
-            let _ = tx.send(());
-        }
-        match self.task.await {
-            Ok(Ok(())) => {}
-            Ok(Err(err)) => tracing::error!("store server: {err}"),
-            Err(err) => tracing::error!("store server join: {err}"),
-        }
-    }
-}
-
-pub async fn spawn(app: App) -> Result<Server, String> {
-    let grpc_listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
-        .await
-        .map_err(|err| err.to_string())?;
-    let http_listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
-        .await
-        .map_err(|err| err.to_string())?;
-    let grpc = grpc_listener.local_addr().map_err(|err| err.to_string())?;
-    let http = http_listener.local_addr().map_err(|err| err.to_string())?;
-    let (tx, rx) = oneshot::channel();
-    let task = tokio::spawn(async move {
-        serve_listeners(app, grpc_listener, http_listener, async move {
-            let _ = rx.await;
-        })
-        .await
-    });
-    Ok(Server {
-        http,
-        grpc,
-        shutdown: Some(tx),
-        task,
-    })
 }
 
 pub async fn serve(app: App, addrs: Addrs) -> Result<(), String> {
@@ -176,7 +130,7 @@ pub async fn probe_exit(addrs: Addrs) -> ExitCode {
         eprintln!("http health: {err}");
         return ExitCode::from(1);
     }
-    match client::http(client_addr(addrs.http), "GET", "/v1/merchants", &[], None).await {
+    match client::get(client_addr(addrs.http), "/v1/merchants").await {
         Ok(response)
             if response.status == 200
                 && response.body.contains(TONYS_PIZZA)
@@ -194,20 +148,6 @@ pub async fn probe_exit(addrs: Addrs) -> ExitCode {
             ExitCode::from(1)
         }
     }
-}
-
-pub async fn wait_ready(http: SocketAddr, grpc: SocketAddr) -> Result<(), String> {
-    let mut last = String::from("not ready");
-    for _ in 0..50 {
-        let http_ok = check_http(http).await;
-        let grpc_ok = check_grpc(grpc).await;
-        if http_ok.is_ok() && grpc_ok.is_ok() {
-            return Ok(());
-        }
-        last = http_ok.err().or(grpc_ok.err()).unwrap_or(last);
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    Err(last)
 }
 
 async fn check_grpc(addr: SocketAddr) -> Result<(), String> {
@@ -231,7 +171,7 @@ async fn check_grpc(addr: SocketAddr) -> Result<(), String> {
 }
 
 async fn check_http(addr: SocketAddr) -> Result<(), String> {
-    let response = client::http(client_addr(addr), "GET", "/health", &[], None).await?;
+    let response = client::get(client_addr(addr), "/health").await?;
     if response.status == 200 && response.body.contains("\"status\":\"ok\"") {
         Ok(())
     } else {

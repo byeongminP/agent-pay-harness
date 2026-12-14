@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use runner::{serve, server_probe, smoke, Config};
+use runner::{serve, server_probe, Config};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -8,15 +8,6 @@ use std::time::Duration;
 async fn main() -> ExitCode {
     if flag("--parse-faults") {
         return faults::parse_faults_and_exit();
-    }
-    if flag("--smoke") {
-        return match smoke().await {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(err) => {
-                eprintln!("{err}");
-                ExitCode::from(1)
-            }
-        };
     }
     if let Err(err) = faults::install_from_env() {
         eprintln!("{err}");

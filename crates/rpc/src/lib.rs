@@ -2,6 +2,8 @@
 
 use core_types::{Arm, PurchaseState};
 
+// Generated tonic clients use tonic::Status in their public signatures.
+#[allow(clippy::result_large_err)]
 pub mod v1 {
     tonic::include_proto!("harness.v1");
 }

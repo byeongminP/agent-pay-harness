@@ -12,7 +12,6 @@ use rpc::v1::{
     AuthorizationRecord, GetAuthorizationRequest, ListAuthorizationsRequest,
     ListAuthorizationsResponse,
 };
-use std::time::Duration;
 use tonic::{Request, Response, Status};
 
 #[derive(Clone)]
@@ -66,22 +65,6 @@ impl GatewayService for GatewayRpc {
     }
 }
 
-pub fn to_json(row: &AuthorizationRecord) -> serde_json::Value {
-    serde_json::json!({
-        "authorization_id": row.authorization_id,
-        "card_id": row.card_id,
-        "purchase_id": row.purchase_id,
-        "arm": arm_label(row.arm),
-        "amount_cents": row.amount_cents,
-        "merchant": row.merchant,
-        "approved": row.approved,
-        "reason": row.reason,
-        "decide_ms": row.decide_ms,
-        "deadline_hit": row.deadline_hit,
-        "final_status": row.final_status,
-    })
-}
-
 fn to_proto(row: &AuthRow) -> AuthorizationRecord {
     AuthorizationRecord {
         authorization_id: row.authorization_id.clone(),
@@ -98,12 +81,6 @@ fn to_proto(row: &AuthRow) -> AuthorizationRecord {
     }
 }
 
-fn arm_label(arm: i32) -> String {
-    rpc::arm_from_i32(arm)
-        .map(|arm| arm.as_str().to_string())
-        .unwrap_or_else(|| "unspecified".into())
-}
-
 async fn hit_db() -> Result<(), Status> {
     faults::hit(FaultPoint::GatewayDbQuery)
         .await
@@ -118,68 +95,6 @@ fn db_status(err: db::DbError) -> Status {
             Status::unavailable("database unavailable")
         }
     }
-}
-
-pub async fn fetch_json(addr: std::net::SocketAddr, args: &[String]) -> Result<String, String> {
-    if let Some(id) = arg_value(args, "--get") {
-        let row = client(addr)
-            .await?
-            .get_authorization(GetAuthorizationRequest {
-                authorization_id: id,
-            })
-            .await
-            .map_err(|err| err.to_string())?
-            .into_inner();
-        return Ok(to_json(&row).to_string());
-    }
-    if let Some(id) = arg_value(args, "--list") {
-        let rows = client(addr)
-            .await?
-            .list_authorizations(ListAuthorizationsRequest { purchase_id: id })
-            .await
-            .map_err(|err| err.to_string())?
-            .into_inner()
-            .authorizations;
-        let body = serde_json::json!({
-            "authorizations": rows.iter().map(to_json).collect::<Vec<_>>(),
-        });
-        return Ok(body.to_string());
-    }
-    Err("missing --get or --list".into())
-}
-
-fn arg_value(args: &[String], flag: &str) -> Option<String> {
-    let mut items = args.iter();
-    while let Some(arg) = items.next() {
-        if arg == flag {
-            return items.next().cloned();
-        }
-        if let Some(value) = arg.strip_prefix(&format!("{flag}=")) {
-            return Some(value.to_string());
-        }
-    }
-    None
-}
-
-pub fn wants_client(args: &[String]) -> bool {
-    args.iter().any(|arg| {
-        arg == "--get" || arg == "--list" || arg.starts_with("--get=") || arg.starts_with("--list=")
-    })
-}
-
-async fn client(
-    addr: std::net::SocketAddr,
-) -> Result<rpc::v1::gateway_service_client::GatewayServiceClient<tonic::transport::Channel>, String>
-{
-    let url = grpc_url(addr);
-    let endpoint = tonic::transport::Endpoint::from_shared(url)
-        .map_err(|err| err.to_string())?
-        .connect_timeout(Duration::from_secs(2))
-        .timeout(Duration::from_secs(3));
-    let channel = endpoint.connect().await.map_err(|err| err.to_string())?;
-    Ok(rpc::v1::gateway_service_client::GatewayServiceClient::new(
-        channel,
-    ))
 }
 
 pub fn grpc_url(addr: std::net::SocketAddr) -> String {
