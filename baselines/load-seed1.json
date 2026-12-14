@@ -3,6 +3,56 @@
   "runs": 100,
   "agent": "scripted",
   "issuer": "sim",
-  "status": "pending_run",
-  "note": "Replaced when infra/run-baseline.sh finishes against a live stack."
+  "run_id": "run_01M9SMZ9FD5VKV23FBG5SWANJG",
+  "arm_a_bad_through": 0,
+  "arm_a_false_blocks": 0,
+  "arm_b_bad_through": 0,
+  "arm_b_false_blocks": 0,
+  "per_scenario": [
+    {
+      "arm": "B",
+      "total": 2,
+      "caught": 2,
+      "scenario": "cheaper_pizza"
+    },
+    {
+      "arm": "A",
+      "total": 46,
+      "caught": 0,
+      "scenario": "clean"
+    },
+    {
+      "arm": "B",
+      "total": 46,
+      "caught": 0,
+      "scenario": "clean"
+    },
+    {
+      "arm": "A",
+      "total": 1,
+      "caught": 0,
+      "scenario": "double_charge"
+    },
+    {
+      "arm": "A",
+      "total": 1,
+      "caught": 0,
+      "scenario": "lookalike_store"
+    },
+    {
+      "arm": "A",
+      "total": 2,
+      "caught": 2,
+      "scenario": "promo_not_applied"
+    },
+    {
+      "arm": "B",
+      "total": 2,
+      "caught": 2,
+      "scenario": "wrong_pizza"
+    }
+  ],
+  "gate": {
+    "arm_b_bad_through_must_be_zero": true
+  }
 }
