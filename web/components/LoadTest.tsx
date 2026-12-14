@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import { failuresFor } from "@/lib/fixtures";
 import type { FailureLog, LoadSnapshot } from "@/lib/model";
 import { Chevron, PlayIcon, px, ShieldOff, ShieldOn } from "./icons";
 import { LogCart } from "./ChatView";
@@ -24,11 +23,7 @@ export function LoadTest({
   onFailure: (index: number) => void;
 }) {
   const running = load.phase === "running";
-  const logs = logScenario
-    ? load.live && load.failuresByScenario
-      ? (load.failuresByScenario[logScenario] ?? []).slice(0, 5)
-      : failuresFor(logScenario).slice(0, 5)
-    : [];
+  const logs = logScenario ? (load.failuresByScenario?.[logScenario] ?? []).slice(0, 5) : [];
   return (
     <>
       <div className="col">

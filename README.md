@@ -4,7 +4,7 @@ An AI agent shops for a user and pays with a single-use virtual card. This proje
 
 Example: the user asks for a large Margherita from Tony's Pizza with promo PIZZA10. The store signs a $1.85 cart and the user signs it. At checkout the promo silently fails and the store charges $31.85. Arm A compares the charge with the agent's own checkout total ($31.85) and approves it. Arm B compares it with the signed $1.85 and declines it.
 
-Headline result, from [baselines/load-seed1.json](baselines/load-seed1.json) (1000 seeded runs, scripted agent, simulated issuer, seed 1): arm A let 39 bad buys through, arm B let 0 through, and neither arm falsely blocked a clean purchase (0 false blocks each). The design spec is [docs/spec.md](docs/spec.md); shared types and RPC contracts are in [CONTRACTS.md](CONTRACTS.md).
+Headline result, from [baselines/load-seed1.json](baselines/load-seed1.json) (1000 seeded runs, scripted agent, simulated issuer, seed 1): arm A let 142 bad buys through, arm B let 0 through, and neither arm falsely blocked a clean purchase (0 false blocks each). The design spec is [docs/spec.md](docs/spec.md); shared types and RPC contracts are in [CONTRACTS.md](CONTRACTS.md).
 
 ## Architecture
 
@@ -111,7 +111,7 @@ Load benchmark and regression gate, with the stack up:
 infra/run-baseline.sh
 ```
 
-It starts a seeded run through `POST /api/load-runs` (`LOAD_RUNS`, `LOAD_SEED` override 1000 and 1), polls until it finishes, and rewrites `baselines/load-seed1.json`. It exits non-zero if arm B lets any bad buy through. A 1000-run baseline takes about 8 minutes.
+It starts a seeded run through `POST /api/load-runs` (`LOAD_RUNS`, `LOAD_SEED` override 1000 and 1), polls until it finishes, and rewrites `baselines/load-seed1.json`. It exits non-zero if arm B lets any bad buy through. A 1000-run baseline takes under a minute (the simulator drives purchases through a pool of 16, `LOAD_WORKERS`). The mix is 60% clean and 40% planted, split evenly across the six mistake types.
 
 Needs keys, documented and not part of the default checks:
 

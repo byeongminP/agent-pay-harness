@@ -19,7 +19,7 @@ export function useLoadRun(view: ScreenModel["view"], load: LoadSnapshot, setSta
   const runId = load.runId;
   const running = load.phase === "running";
 
-  // Resume: opening the load screen with no run in hand picks up an unfinished one.
+  // Opening the load screen with no run in hand shows the latest real run, resuming it if unfinished.
   useEffect(() => {
     if (view !== "load" || runId || running) return;
     let cancelled = false;
@@ -29,7 +29,7 @@ export function useLoadRun(view: ScreenModel["view"], load: LoadSnapshot, setSta
         if (!res.ok || cancelled) return;
         const body = (await res.json()) as { snapshot?: LoadSnapshot | null };
         const snapshot = body.snapshot;
-        if (!snapshot || snapshot.phase !== "running" || cancelled) return;
+        if (!snapshot || cancelled) return;
         setState((current) =>
           current.load.runId || current.load.phase === "running"
             ? current

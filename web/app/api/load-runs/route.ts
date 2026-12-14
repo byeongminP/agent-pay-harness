@@ -5,13 +5,29 @@ import { ulid } from "@/lib/ulid";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-// An unfinished run younger than this is still considered in progress.
-const LIVE_MS = 10 * 60_000;
+function doneCount(run: LoadRunView): number {
+  try {
+    const rows = JSON.parse(run.perScenarioJson) as Array<{ total?: number }>;
+    return rows.reduce((n, r) => n + Number(r.total ?? 0), 0);
+  } catch {
+    return 0;
+  }
+}
 
-function inProgress(run: LoadRunView | undefined): run is LoadRunView {
+// A run is in progress if it is unfinished and its completed count is still moving.
+// (No wall-clock comparison: the database clock may differ from this server's.)
+async function inProgress(run: LoadRunView | undefined): Promise<boolean> {
   if (!run || run.finished) return false;
-  const started = Date.parse(run.startedAt);
-  return Number.isFinite(started) && Date.now() - started < LIVE_MS;
+  const before = doneCount(run);
+  await new Promise((resolve) => setTimeout(resolve, 900));
+  const again = await getLoadRun(run.runId);
+  return again.finished || doneCount(again) !== before;
+}
+
+async function findLive(runs: LoadRunView[]): Promise<LoadRunView | undefined> {
+  const unfinished = runs.filter((r) => !r.finished);
+  const checks = await Promise.all(unfinished.map((r) => inProgress(r)));
+  return unfinished.find((_, i) => checks[i]);
 }
 
 export async function GET(request: Request) {
@@ -25,9 +41,11 @@ export async function GET(request: Request) {
     const runs = await listLoadRuns(5);
     const latest = runs[0];
     if (url.searchParams.get("resume")) {
-      // Page reload mid-run: hand back the run still in progress, if any.
-      const live = runs.find(inProgress);
-      return Response.json({ snapshot: live ? snapshotFromLoadRun(live) : null });
+      // Opening the screen / reload mid-run: the run in progress, else the latest run.
+      const live = await findLive(runs);
+      if (live) return Response.json({ snapshot: snapshotFromLoadRun(live) });
+      // Otherwise the latest run; an abandoned unfinished one shows as done.
+      return Response.json({ snapshot: latest ? { ...snapshotFromLoadRun(latest), phase: "done" } : null });
     }
     return Response.json({
       runs,
@@ -51,7 +69,9 @@ export async function POST(request: Request) {
   const agent = body.agent === "llm" ? "llm" : "scripted";
   try {
     // Run pressed twice (or from two tabs): join the run already in progress.
-    const live = (await listLoadRuns(5)).find((r) => inProgress(r) && r.runs === runs && String(r.seed) === seed);
+    const live = await findLive(
+      (await listLoadRuns(5)).filter((r) => r.runs === runs && String(r.seed) === seed),
+    );
     if (live) return Response.json({ runId: live.runId, accepted: true, runs, agent, joined: true });
     const started = await startLoadRun({ runId: `run_${ulid()}`, seed, runs, agent });
     return Response.json({ runId: started.runId, accepted: started.accepted, runs, agent });

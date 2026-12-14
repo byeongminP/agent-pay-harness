@@ -657,6 +657,9 @@ fn summarize_purchase(row: &PurchaseRow, payload_json: &str) -> (String, String,
     (title, amount_label, status_label, tone)
 }
 
+/// Fast-path candidates only: purchases waiting on a cart lock, a card or a cancel.
+/// Ones parked at checkout or retrying are re-attached by the durability sweep, so
+/// they must not slow the 200ms loop down.
 pub(crate) async fn list_candidates(
     client: &impl GenericClient,
     owner: &str,
@@ -668,6 +671,7 @@ pub(crate) async fn list_candidates(
              FROM intent.purchases
              WHERE state NOT IN ('confirmed', 'bad_buy', 'expired', 'agent_failed')
                AND (lease_owner IS NULL OR lease_owner = $1 OR lease_until < now())
+               AND state IN ('locking_cart', 'issuing_card', 'canceling_card')
              ORDER BY updated_at ASC
              LIMIT $2",
             &[&owner, &limit],

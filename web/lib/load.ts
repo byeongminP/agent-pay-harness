@@ -86,6 +86,21 @@ function formatCaught(row: Tally | undefined): string {
   return `${formatRuns(row.caught)} / ${formatRuns(row.total)}`;
 }
 
+/** Initial state before any run exists: no numbers, just the run size. */
+export function emptyLoadSnapshot(): LoadSnapshot {
+  return {
+    phase: "idle",
+    unprotectedBad: "—",
+    protectedBad: "—",
+    unprotectedMeta: "— false blocks",
+    protectedMeta: "— false blocks",
+    rows: SCENARIO_UI.map((meta) => ({ id: meta.id, name: meta.name, unprotected: "—", protected: "—" })),
+    runsLabel: "1,000 simulated runs",
+    failuresByScenario: {},
+    live: true,
+  };
+}
+
 export function emptyRunningSnapshot(runs: number): LoadSnapshot {
   return {
     phase: "running",

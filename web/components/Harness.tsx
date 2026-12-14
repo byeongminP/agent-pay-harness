@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CANNED_PURCHASE_ID } from "@/lib/canned.mjs";
-import { doneLoad, modelForScreen } from "@/lib/fixtures";
-import { emptyRunningSnapshot } from "@/lib/load";
+import { modelForScreen } from "@/lib/fixtures";
+import { emptyLoadSnapshot, emptyRunningSnapshot } from "@/lib/load";
 import type { LoadSnapshot, PurchaseCard, ScreenModel } from "@/lib/model";
 import { PurchaseStack } from "./ChatView";
 import { ChatReplay } from "./Replay";
@@ -68,7 +68,7 @@ export function Harness({ screen }: { screen: string }) {
   async function onRun() {
     if (state.load.phase === "running" || loadStarting.current) return;
     loadStarting.current = true;
-    const seedRuns = 100;
+    const seedRuns = 1000;
     setState((current) => ({
       ...current,
       load: { ...emptyRunningSnapshot(seedRuns), runId: undefined },
@@ -92,7 +92,7 @@ export function Harness({ screen }: { screen: string }) {
     } catch {
       setState((current) => ({
         ...current,
-        load: doneLoad,
+        load: emptyLoadSnapshot(),
         loadNotice: "Couldn't start the load test. Try again.",
       }));
     } finally {
@@ -191,7 +191,7 @@ export function Harness({ screen }: { screen: string }) {
         />
         </div>
       )}
-      {state.showExample && !state.load.live ? <div className="ex">Example</div> : null}
+      {state.showExample && state.view !== "load" && !state.load.live ? <div className="ex">Example</div> : null}
     </div>
   );
 }
