@@ -59,6 +59,8 @@ export function snapshotFromLoadRun(run: LoadRunView): LoadSnapshot {
     rows,
     runsLabel: run.finished ? `${formatRuns(run.runs)} runs` : undefined,
     runId: run.runId,
+    completed: run.finished ? run.runs : Math.min(run.runs, tallies.reduce((n, t) => n + t.total, 0)),
+    total: run.runs,
     failuresByScenario,
     live: true,
   };
@@ -98,6 +100,8 @@ export function emptyRunningSnapshot(runs: number): LoadSnapshot {
       protected: "0 / 0",
     })),
     runsLabel: undefined,
+    completed: 0,
+    total: runs,
     failuresByScenario: {},
     live: true,
   };

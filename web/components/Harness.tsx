@@ -12,6 +12,7 @@ import { ulid } from "@/lib/ulid";
 import { ChatThread, PurchaseStack } from "./ChatView";
 import { InfoPane } from "./InfoPane";
 import { ChartIcon, MicIcon, ReceiptIcon, ShieldOff, ShieldOn } from "./icons";
+import { useLoadRun } from "@/lib/useLoadRun";
 import { LoadTest } from "./LoadTest";
 
 function noticeFor(err: unknown): string {
@@ -26,6 +27,7 @@ export function Harness({ screen }: { screen: string }) {
   const [draft, setDraft] = useState("");
   const [followId, setFollowId] = useState<string | null>(null);
   const busy = useRef(false);
+  const loadStarting = useRef(false);
   const prompts = useRef<Record<string, string>>({});
   const eventsRef = useRef<Map<string, PurchaseEvent[]>>(new Map());
 
@@ -71,33 +73,7 @@ export function Harness({ screen }: { screen: string }) {
     };
   }, [state.showExample, followId]);
 
-  useEffect(() => {
-    if (state.view !== "load" || !state.load.runId || state.load.phase !== "running") return;
-    const runId = state.load.runId;
-    let cancelled = false;
-    const tick = async () => {
-      try {
-        const res = await fetch(`/api/load-runs?runId=${encodeURIComponent(runId)}`);
-        if (!res.ok || cancelled) return;
-        const body = (await res.json()) as { snapshot?: LoadSnapshot };
-        if (!body.snapshot || cancelled) return;
-        setState((current) => ({
-          ...current,
-          load: body.snapshot!,
-          showExample: false,
-          loadNotice: null,
-        }));
-      } catch {
-        /* keep last snapshot */
-      }
-    };
-    void tick();
-    const timer = window.setInterval(() => void tick(), 1500);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [state.view, state.load.runId, state.load.phase]);
+  useLoadRun(state.view, state.load, setState);
 
   useEffect(() => {
     if (!followId) return;
@@ -189,7 +165,8 @@ export function Harness({ screen }: { screen: string }) {
   }
 
   async function onRun() {
-    if (state.load.phase === "running") return;
+    if (state.load.phase === "running" || loadStarting.current) return;
+    loadStarting.current = true;
     const seedRuns = 100;
     setState((current) => ({
       ...current,
@@ -217,6 +194,8 @@ export function Harness({ screen }: { screen: string }) {
         load: doneLoad,
         loadNotice: "Couldn't start the load test. Try again.",
       }));
+    } finally {
+      loadStarting.current = false;
     }
   }
 

@@ -48,11 +48,7 @@ export function LoadTest({
           </button>
           {load.runsLabel && !running ? <div className="done">{load.runsLabel}</div> : null}
         </div>
-        {running ? (
-          <div className="prog" aria-hidden>
-            <i />
-          </div>
-        ) : null}
+        {load.live && load.total ? <LoadProgress done={load.completed ?? 0} total={load.total} /> : null}
         {notice ? <p className="load-notice">{notice}</p> : null}
         <div className="sec hero">
           <Hero label="Unprotected" icon={<ShieldOff size={18} />} value={load.unprotectedBad} meta={load.unprotectedMeta} />
@@ -97,6 +93,20 @@ export function LoadTest({
         </div>
       ) : null}
     </>
+  );
+}
+
+function LoadProgress({ done, total }: { done: number; total: number }) {
+  const pct = Math.max(0, Math.min(100, (done / total) * 100));
+  return (
+    <div className="progrow">
+      <div className="prog" role="progressbar" aria-label="Runs completed" aria-valuemin={0} aria-valuemax={total} aria-valuenow={done}>
+        <i style={{ width: `${pct}%` }} />
+      </div>
+      <div className="pcount">
+        {done} / {total}
+      </div>
+    </div>
   );
 }
 

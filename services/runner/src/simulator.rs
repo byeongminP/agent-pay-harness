@@ -167,11 +167,10 @@ pub async fn drive(
             }
         };
         outcomes.push(outcome);
-        if (index + 1) % 10 == 0 || index + 1 == request.runs as usize {
-            let progress = progress_from(&outcomes, false);
-            if let Err(err) = db.save_progress(run_id, &progress).await {
-                tracing::warn!(run_id = %run_id, error = %err, "could not save load progress");
-            }
+        // Persist after every run so the UI bar tracks completed/total.
+        let progress = progress_from(&outcomes, false);
+        if let Err(err) = db.save_progress(run_id, &progress).await {
+            tracing::warn!(run_id = %run_id, error = %err, "could not save load progress");
         }
     }
     progress_from(&outcomes, true)
