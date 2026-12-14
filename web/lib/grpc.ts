@@ -329,6 +329,7 @@ export async function startLoadRun(input: {
   runId: string;
   seed: string;
   runs: number;
+  agent?: "scripted" | "llm";
 }): Promise<{ runId: string; accepted: boolean }> {
   const { client, address } = await runner();
   return unary(
@@ -336,7 +337,7 @@ export async function startLoadRun(input: {
     {
       runId: input.runId,
       seed: input.seed,
-      agent: "scripted",
+      agent: input.agent === "llm" ? "llm" : "scripted",
       issuer: "sim",
       runs: input.runs,
     },

@@ -26,7 +26,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  let body: { runs?: number; seed?: number | string } = {};
+  let body: { runs?: number; seed?: number | string; agent?: string } = {};
   try {
     body = (await request.json()) as typeof body;
   } catch {
@@ -34,9 +34,10 @@ export async function POST(request: Request) {
   }
   const runs = body.runs === 100 || body.runs === 1000 || body.runs === 10000 ? body.runs : 100;
   const seed = String(body.seed ?? 1);
+  const agent = body.agent === "llm" ? "llm" : "scripted";
   try {
-    const started = await startLoadRun({ runId: `run_${ulid()}`, seed, runs });
-    return Response.json({ runId: started.runId, accepted: started.accepted, runs });
+    const started = await startLoadRun({ runId: `run_${ulid()}`, seed, runs, agent });
+    return Response.json({ runId: started.runId, accepted: started.accepted, runs, agent });
   } catch (err) {
     if (err instanceof GrpcError) return Response.json({ error: "unavailable" }, { status: 503 });
     return Response.json({ error: "unavailable" }, { status: 503 });
