@@ -93,11 +93,25 @@ impl<I: Issuer> CardBroker<I> {
             }
             (card.card_id.clone(), card.last4.clone())
         };
-        let sensitive = self
-            .issuer()
-            .reveal_card(&card_id)
-            .await
-            .map_err(map_issuer)?;
+        let sensitive = match self.issuer().reveal_card(&card_id).await {
+            Ok(sensitive) => sensitive,
+            Err(err) => {
+                // Sim (and any in-process issuer) forgets cards on restart.
+                // Replaying create_card with `card:{purchase_id}` restores the
+                // same card (QUESTIONS Q219) so checkout can continue.
+                tracing::info!(
+                    purchase_id = %purchase_id,
+                    card_id = %card_id,
+                    error = %map_issuer(err),
+                    "reveal missed; rehydrating issuer from durable card row"
+                );
+                self.rehydrate_issuer(purchase_id, &card_id).await?;
+                self.issuer()
+                    .reveal_card(&card_id)
+                    .await
+                    .map_err(map_issuer)?
+            }
+        };
         if !secrets_usable(&sensitive, &card_id, &last4) {
             drop(sensitive);
             return Err(CardError::IssuerMismatch);
