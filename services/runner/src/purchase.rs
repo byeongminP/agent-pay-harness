@@ -85,6 +85,37 @@ pub async fn run_purchase(
         return outcome;
     }
 
+    // Crash / recreate recovery: skip browse when the purchase is already past
+    // the cart proposal and waiting on card or checkout (spec §8, Q76).
+    if let Ok(view) = intent.get_purchase(&job.purchase_id).await {
+        if view.state.is_terminal() {
+            outcome.complete = true;
+            classify(&mut outcome);
+            return outcome;
+        }
+        if matches!(
+            view.state,
+            PurchaseState::CardIssued
+                | PurchaseState::CheckingOut
+                | PurchaseState::Retrying
+                | PurchaseState::IssuingCard
+                | PurchaseState::LockingCart
+                | PurchaseState::AwaitingReceipt
+        ) {
+            let planned = match plan_proposal(job.scenario, &job.lookalike_merchant) {
+                Ok(planned) => planned,
+                Err(err) => {
+                    tracing::warn!(purchase_id = %purchase_id, error = %err, "resume cart plan failed");
+                    outcome.agent_failed = true;
+                    outcome.complete = true;
+                    classify(&mut outcome);
+                    return outcome;
+                }
+            };
+            return finish_after_propose(intent, store, &job, &planned, outcome).await;
+        }
+    }
+
     let planned = match browse(&job).await {
         Ok(planned) => planned,
         Err(err) => {
@@ -134,6 +165,17 @@ pub async fn run_purchase(
         return outcome;
     }
 
+    finish_after_propose(intent, store, &job, &planned, outcome).await
+}
+
+async fn finish_after_propose(
+    intent: &IntentClient,
+    store: &StoreClient,
+    job: &PurchaseJob,
+    planned: &PlannedCart,
+    mut outcome: PurchaseOutcome,
+) -> PurchaseOutcome {
+    let purchase_id = job.purchase_id.as_str().to_string();
     let ready = match wait_for_card(intent, &job.purchase_id, job.card_wait).await {
         Ok(ready) => ready,
         Err(err) => {
@@ -176,7 +218,7 @@ pub async fn run_purchase(
     checkout_loop(
         intent,
         store,
-        &job,
+        job,
         &planned.body,
         &card,
         ready.attempt_no,

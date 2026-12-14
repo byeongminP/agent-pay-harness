@@ -993,9 +993,13 @@ async fn failure_lock_cart_until_confirmed() {
     )
     .await
     .expect("create");
-    flow::sign_when_proposed(&mut intent, &mut passkey, &purchase_id)
-        .await
-        .expect("sign");
+    // SignMandate drives LockCart; with lock_cart=drop the RPC returns unavailable
+    // after the mandate is recorded and the purchase stays in locking_cart.
+    match flow::sign_when_proposed(&mut intent, &mut passkey, &purchase_id).await {
+        Ok(()) => {}
+        Err(err) if err.to_string().contains("unavailable") => {}
+        Err(err) => panic!("sign: {err:#}"),
+    }
 
     let locking = flow::wait_for_states(
         &mut intent,

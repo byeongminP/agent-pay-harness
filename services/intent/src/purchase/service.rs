@@ -343,6 +343,18 @@ impl PurchaseService {
                     })
                 }
             }
+            // Runner crash / recreate leaves these mid-flight. Re-invite StartPurchase
+            // so checkout resumes with the same attempt key (spec §8).
+            PurchaseState::CardIssued
+            | PurchaseState::CheckingOut
+            | PurchaseState::Retrying => {
+                tx.commit().await?;
+                let purchase = self.reinvite_runner(purchase_id).await?;
+                Ok(ResumeResult {
+                    purchase,
+                    progressed: false,
+                })
+            }
             _ => {
                 db::clear_lease(&tx, purchase_id, &self.config.lease_owner).await?;
                 tx.commit().await?;
@@ -551,6 +563,46 @@ impl PurchaseService {
         let tx = client.transaction().await?;
         db::clear_lease(&tx, purchase_id, &self.config.lease_owner).await?;
         tx.commit().await?;
+        Ok(record)
+    }
+
+    /// Re-invite the runner for a purchase already past signing (crash recovery).
+    async fn reinvite_runner(
+        &self,
+        purchase_id: &PurchaseId,
+    ) -> Result<PurchaseRecord, PurchaseError> {
+        let mut client = self.pool.get().await?;
+        let tx = client.transaction().await?;
+        let row = db::require_row(db::fetch_purchase(&tx, purchase_id.as_str(), true).await?)?;
+        if !matches!(
+            row.state,
+            PurchaseState::CardIssued | PurchaseState::CheckingOut | PurchaseState::Retrying
+        ) {
+            db::clear_lease(&tx, purchase_id, &self.config.lease_owner).await?;
+            tx.commit().await?;
+            return Ok(row.record());
+        }
+        let created = db::event_payload(
+            &tx,
+            purchase_id,
+            EventType::PurchaseCreated,
+            row.attempt_no.max(1),
+            None,
+        )
+        .await?;
+        let prompt = created.as_ref().map(prompt_from).unwrap_or_default();
+        let request = RunnerRequest {
+            purchase_id: purchase_id.as_str().to_string(),
+            arm: row.arm,
+            prompt,
+            simulated: row.simulated,
+        };
+        let record = row.record();
+        db::clear_lease(&tx, purchase_id, &self.config.lease_owner).await?;
+        tx.commit().await?;
+        if let Err(err) = self.runner.start_purchase(request).await {
+            tracing::warn!(purchase_id = %purchase_id, error = %err, "runner reinvite failed");
+        }
         Ok(record)
     }
 
