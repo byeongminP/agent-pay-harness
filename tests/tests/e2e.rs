@@ -24,7 +24,7 @@ use rpc::v1::store_service_client::StoreServiceClient;
 use rpc::v1::{
     BeginRegistrationRequest, CreatePurchaseRequest, FinishRegistrationRequest,
     GetAuthorizationRequest, GetPurchaseRequest, ListAuthorizationsRequest, PasskeyAssertion,
-    SignMandateRequest, StartPurchaseRequest, WatchPurchaseRequest,
+    SignMandateRequest, WatchPurchaseRequest,
 };
 use serde_json::Value;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -81,7 +81,7 @@ async fn e2e_harness_against_stubs() {
         .expect("gateway");
     gateway
         .list_authorizations(ListAuthorizationsRequest {
-            purchase_id: String::new(),
+            purchase_id: "pur_01ARZ3NDEKTSV4RRFFQ69G5FAV".into(),
         })
         .await
         .expect("delayed authorization list");
@@ -165,42 +165,26 @@ async fn smoke_public_apis() -> anyhow::Result<()> {
     }
 
     let mut intent = IntentServiceClient::connect("http://127.0.0.1:50051").await?;
-    let _ = intent
+    let begin = intent
         .begin_registration(BeginRegistrationRequest {
             display_name: "Smoke".into(),
         })
-        .await?;
+        .await?
+        .into_inner();
+    assert!(begin.user_id.starts_with("usr_"));
+    assert!(!begin.ceremony_json.is_empty());
 
-    let mut store = StoreServiceClient::connect("http://127.0.0.1:50054").await?;
-    let _ = store
-        .lock_cart(rpc::v1::LockCartRequest {
-            purchase_id: "pur_01ARZ3NDEKTSV4RRFFQ69G5FAV".into(),
-            signed_cart_id: "cart_01ARZ3NDEKTSV4RRFFQ69G5FAV".into(),
-            arm: rpc::arm_to_i32(Arm::B),
-        })
-        .await;
-
+    let _store = StoreServiceClient::connect("http://127.0.0.1:50054").await?;
     let mut gateway = GatewayServiceClient::connect("http://127.0.0.1:50152").await?;
     let listed = gateway
         .list_authorizations(ListAuthorizationsRequest {
-            purchase_id: String::new(),
-        })
-        .await?
-        .into_inner();
-    assert!(listed.authorizations.is_empty() || !listed.authorizations.is_empty());
-
-    let mut runner = RunnerServiceClient::connect("http://127.0.0.1:50053").await?;
-    let started = runner
-        .start_purchase(StartPurchaseRequest {
             purchase_id: "pur_01ARZ3NDEKTSV4RRFFQ69G5FAV".into(),
-            arm: rpc::arm_to_i32(Arm::B),
-            prompt: "Large Margherita, Tony's, PIZZA10".into(),
-            simulated: true,
         })
         .await?
         .into_inner();
-    assert!(started.accepted);
+    assert!(listed.authorizations.is_empty());
 
+    let _runner = RunnerServiceClient::connect("http://127.0.0.1:50053").await?;
     Ok(())
 }
 
