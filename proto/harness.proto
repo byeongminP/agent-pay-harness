@@ -76,6 +76,9 @@ message CreatePurchaseRequest {
   string user_id = 3;
   string prompt = 4;
   bool simulated = 5;
+  // When true, intent does not call StartPurchase. The load runner drives the
+  // purchase itself (W3). Interactive creates leave this false.
+  bool defer_runner = 6;
 }
 
 message CreatePurchaseResponse {
@@ -218,19 +221,65 @@ message FinishAuthenticationResponse {
   string user_id = 1;
 }
 
+message ListPurchasesRequest {
+  string user_id = 1;
+  uint32 limit = 2;
+}
+
+message PurchaseSummary {
+  Purchase purchase = 1;
+  // Latest event payload_json.ui fields the web list uses (Q95).
+  string title = 2;
+  string amount_label = 3;
+  string status_label = 4;
+  string tone = 5;
+  string payload_json = 6;
+}
+
+message ListPurchasesResponse {
+  repeated PurchaseSummary purchases = 1;
+}
+
+// Completes awaiting_signature for a simulated purchase without WebAuthn.
+// Real (non-simulated) purchases must use SignMandate. W3 load runner only.
+message ApproveSimulatedRequest {
+  string purchase_id = 1;
+  string signed_cart_id = 2;
+  string mandate_id = 3;
+}
+
+message ApproveSimulatedResponse {
+  Purchase purchase = 1;
+  bool idempotent_replay = 2;
+  string error_code = 3;
+}
+
+message EnsureSimUserRequest {
+  string user_id = 1;
+  string display_name = 2;
+}
+
+message EnsureSimUserResponse {
+  string user_id = 1;
+  bool created = 2;
+}
+
 service IntentService {
   rpc CreatePurchase(CreatePurchaseRequest) returns (CreatePurchaseResponse);
   rpc ProposeCart(ProposeCartRequest) returns (ProposeCartResponse);
   rpc SignMandate(SignMandateRequest) returns (SignMandateResponse);
+  rpc ApproveSimulated(ApproveSimulatedRequest) returns (ApproveSimulatedResponse);
   rpc GetCard(GetCardRequest) returns (GetCardResponse);
   rpc PostReceipt(PostReceiptRequest) returns (PostReceiptResponse);
   rpc GetPurchase(GetPurchaseRequest) returns (Purchase);
+  rpc ListPurchases(ListPurchasesRequest) returns (ListPurchasesResponse);
   rpc WatchPurchase(WatchPurchaseRequest) returns (stream PurchaseEvent);
   rpc ReportCheckoutCart(ReportCheckoutCartRequest) returns (ReportCheckoutCartResponse);
   rpc BeginRegistration(BeginRegistrationRequest) returns (BeginRegistrationResponse);
   rpc FinishRegistration(FinishRegistrationRequest) returns (FinishRegistrationResponse);
   rpc BeginAuthentication(BeginAuthenticationRequest) returns (BeginAuthenticationResponse);
   rpc FinishAuthentication(FinishAuthenticationRequest) returns (FinishAuthenticationResponse);
+  rpc EnsureSimUser(EnsureSimUserRequest) returns (EnsureSimUserResponse);
 }
 
 message StartPurchaseRequest {
@@ -258,9 +307,57 @@ message StartLoadRunResponse {
   bool accepted = 2;
 }
 
+message LoadFailure {
+  string purchase_id = 1;
+  string scenario = 2;
+  string arm = 3;
+  string time = 4;
+  string summary = 5;
+  string explanation = 6;
+  string approved = 7;
+  string blocked = 8;
+  uint32 run_index = 9;
+  // True for irreversible failures (bad buy / charged). False → amber/gray.
+  bool irreversible = 10;
+  string prompt = 11;
+}
+
+message LoadRun {
+  string run_id = 1;
+  int64 seed = 2;
+  string agent = 3;
+  string issuer = 4;
+  uint32 runs = 5;
+  string scenario_mix_json = 6;
+  int64 arm_a_bad_through = 7;
+  int64 arm_a_false_blocks = 8;
+  int64 arm_b_bad_through = 9;
+  int64 arm_b_false_blocks = 10;
+  string per_scenario_json = 11;
+  repeated LoadFailure last_failures = 12;
+  string started_at = 13;
+  string finished_at = 14;
+  bool finished = 15;
+  string fault_profile = 16;
+}
+
+message GetLoadRunRequest {
+  string run_id = 1;
+}
+
+message ListLoadRunsRequest {
+  uint32 limit = 1;
+}
+
+message ListLoadRunsResponse {
+  repeated LoadRun runs = 1;
+}
+
 service RunnerService {
   rpc StartPurchase(StartPurchaseRequest) returns (StartPurchaseResponse);
   rpc StartLoadRun(StartLoadRunRequest) returns (StartLoadRunResponse);
+  rpc GetLoadRun(GetLoadRunRequest) returns (LoadRun);
+  rpc ListLoadRuns(ListLoadRunsRequest) returns (ListLoadRunsResponse);
 }
 
 message LockCartRequest {

@@ -2,13 +2,15 @@
 
 use rpc::v1::intent_service_server::IntentService;
 use rpc::v1::{
-    BeginAuthenticationRequest, BeginAuthenticationResponse, BeginRegistrationRequest,
-    BeginRegistrationResponse, CreatePurchaseRequest, CreatePurchaseResponse,
+    ApproveSimulatedRequest, ApproveSimulatedResponse, BeginAuthenticationRequest,
+    BeginAuthenticationResponse, BeginRegistrationRequest, BeginRegistrationResponse,
+    CreatePurchaseRequest, CreatePurchaseResponse, EnsureSimUserRequest, EnsureSimUserResponse,
     FinishAuthenticationRequest, FinishAuthenticationResponse, FinishRegistrationRequest,
     FinishRegistrationResponse, GetCardRequest, GetCardResponse, GetPurchaseRequest,
-    PostReceiptRequest, PostReceiptResponse, ProposeCartRequest, ProposeCartResponse,
-    Purchase, PurchaseEvent, ReportCheckoutCartRequest, ReportCheckoutCartResponse,
-    SignMandateRequest, SignMandateResponse, WatchPurchaseRequest,
+    ListPurchasesRequest, ListPurchasesResponse, PostReceiptRequest, PostReceiptResponse,
+    ProposeCartRequest, ProposeCartResponse, Purchase, PurchaseEvent, PurchaseSummary,
+    ReportCheckoutCartRequest, ReportCheckoutCartResponse, SignMandateRequest, SignMandateResponse,
+    WatchPurchaseRequest,
 };
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status};
@@ -105,6 +107,76 @@ impl IntentService for IntentRpc {
             .await
             .map_err(|err| err.to_status())?;
         Ok(Response::new(purchase::sign_response(&result)))
+    }
+
+    async fn approve_simulated(
+        &self,
+        request: Request<ApproveSimulatedRequest>,
+    ) -> Result<Response<ApproveSimulatedResponse>, Status> {
+        let request = request.into_inner();
+        let purchase_id = purchase::parse_purchase_id(&request.purchase_id)
+            .map_err(|err| err.to_status())?;
+        let signed_cart_id = core_types::SignedCartId::parse(&request.signed_cart_id)
+            .map_err(|_| Status::invalid_argument("signed_cart_id"))?;
+        let mandate_id = core_types::MandateId::parse(&request.mandate_id)
+            .map_err(|_| Status::invalid_argument("mandate_id"))?;
+        let result = self
+            .purchases
+            .approve_simulated(&purchase_id, &signed_cart_id, &mandate_id)
+            .await
+            .map_err(|err| err.to_status())?;
+        let signed = purchase::sign_response(&result);
+        Ok(Response::new(ApproveSimulatedResponse {
+            purchase: signed.purchase,
+            idempotent_replay: signed.idempotent_replay,
+            error_code: signed.error_code,
+        }))
+    }
+
+    async fn list_purchases(
+        &self,
+        request: Request<ListPurchasesRequest>,
+    ) -> Result<Response<ListPurchasesResponse>, Status> {
+        let request = request.into_inner();
+        let user_id = core_types::UserId::parse(&request.user_id)
+            .map_err(|_| Status::invalid_argument("user_id"))?;
+        let limit = if request.limit == 0 { 40 } else { request.limit };
+        let rows = self
+            .purchases
+            .list_purchases(&user_id, limit)
+            .await
+            .map_err(|err| err.to_status())?;
+        Ok(Response::new(ListPurchasesResponse {
+            purchases: rows
+                .into_iter()
+                .map(|row| PurchaseSummary {
+                    purchase: Some(purchase::purchase_message(&row.purchase)),
+                    title: row.title,
+                    amount_label: row.amount_label,
+                    status_label: row.status_label,
+                    tone: row.tone,
+                    payload_json: row.payload_json,
+                })
+                .collect(),
+        }))
+    }
+
+    async fn ensure_sim_user(
+        &self,
+        request: Request<EnsureSimUserRequest>,
+    ) -> Result<Response<EnsureSimUserResponse>, Status> {
+        let request = request.into_inner();
+        let user_id = core_types::UserId::parse(&request.user_id)
+            .map_err(|_| Status::invalid_argument("user_id"))?;
+        let created = self
+            .purchases
+            .ensure_sim_user(&user_id, &request.display_name)
+            .await
+            .map_err(|err| err.to_status())?;
+        Ok(Response::new(EnsureSimUserResponse {
+            user_id: user_id.as_str().to_string(),
+            created,
+        }))
     }
 
     async fn get_card(

@@ -159,6 +159,7 @@ export const runningLoad: LoadSnapshot = {
   unprotectedMeta: "0 false blocks · 38 ms",
   protectedMeta: "3 false blocks · 41 ms",
   rows: runningRows,
+  live: false,
 };
 
 export const doneLoad: LoadSnapshot = {
@@ -169,6 +170,7 @@ export const doneLoad: LoadSnapshot = {
   protectedMeta: "5 false blocks · 41 ms",
   rows: doneRows,
   runsLabel: "10,000 runs",
+  live: false,
 };
 
 const failureTimes = ["12:31:08", "12:30:52", "12:30:17", "12:29:40", "12:29:03"];

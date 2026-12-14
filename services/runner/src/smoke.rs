@@ -23,13 +23,14 @@ use core_types::{
 };
 use rpc::v1::intent_service_server::{IntentService, IntentServiceServer};
 use rpc::v1::{
-    BeginAuthenticationRequest, BeginAuthenticationResponse, BeginRegistrationRequest,
-    BeginRegistrationResponse, CreatePurchaseRequest, CreatePurchaseResponse,
+    ApproveSimulatedRequest, ApproveSimulatedResponse, BeginAuthenticationRequest,
+    BeginAuthenticationResponse, BeginRegistrationRequest, BeginRegistrationResponse,
+    CreatePurchaseRequest, CreatePurchaseResponse, EnsureSimUserRequest, EnsureSimUserResponse,
     FinishAuthenticationRequest, FinishAuthenticationResponse, FinishRegistrationRequest,
     FinishRegistrationResponse, GetCardRequest, GetCardResponse, GetPurchaseRequest,
-    PostReceiptRequest, PostReceiptResponse, ProposeCartRequest, ProposeCartResponse, Purchase,
-    PurchaseEvent, ReportCheckoutCartRequest, ReportCheckoutCartResponse, SignMandateRequest,
-    SignMandateResponse, WatchPurchaseRequest,
+    ListPurchasesRequest, ListPurchasesResponse, PostReceiptRequest, PostReceiptResponse,
+    ProposeCartRequest, ProposeCartResponse, Purchase, PurchaseEvent, ReportCheckoutCartRequest,
+    ReportCheckoutCartResponse, SignMandateRequest, SignMandateResponse, WatchPurchaseRequest,
 };
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -338,6 +339,7 @@ fn fixture_job(llm: LlmClient) -> PurchaseJob {
         limits,
         card_wait: Duration::from_secs(1),
         browse_timeout: Duration::from_secs(5),
+        auto_approve: false,
     }
 }
 
@@ -501,6 +503,7 @@ async fn run_one(
             Arm::B,
             prompt,
             true,
+            true,
         )
         .await
         .map_err(|err| err.to_string())?;
@@ -524,6 +527,7 @@ async fn run_one(
             limits: LlmLimits::default(),
             card_wait: Duration::from_secs(3),
             browse_timeout: Duration::from_secs(3),
+            auto_approve: true,
         },
     )
     .await)
@@ -562,7 +566,7 @@ async fn load_db_ok() -> Result<(), String> {
         card_wait: Duration::from_secs(3),
         browse_timeout: Duration::from_secs(3),
     };
-    let progress = simulator::drive(&intent, &store_client(&store.url)?, &request).await;
+    let progress = simulator::drive_once(&intent, &store_client(&store.url)?, &request).await;
     if progress
         .per_scenario
         .iter()
@@ -901,9 +905,7 @@ impl IntentService for MockIntent {
         {
             let mut rows = self.rows.lock().unwrap();
             if let Some(row) = rows.get_mut(&request.purchase_id) {
-                // The smoke stands in for the user signature and card issue.
-                // The runner itself never signs and only reads the card after this state.
-                row.state = PurchaseState::CardIssued;
+                row.state = PurchaseState::AwaitingSignature;
             }
         }
         Ok(Response::new(ProposeCartResponse {
@@ -912,7 +914,7 @@ impl IntentService for MockIntent {
                 user_id: example.user_id.as_str().into(),
                 request_id: example.request_id.as_str().into(),
                 arm: rpc::arm_to_i32(Arm::B),
-                state: rpc::state_to_i32(PurchaseState::CardIssued),
+                state: rpc::state_to_i32(PurchaseState::AwaitingSignature),
                 attempt_no: 1,
                 simulated: true,
                 agent_cart_total_cents: None,
@@ -930,6 +932,52 @@ impl IntentService for MockIntent {
         _request: Request<SignMandateRequest>,
     ) -> Result<Response<SignMandateResponse>, Status> {
         Err(Status::unimplemented("runner does not sign"))
+    }
+
+    async fn approve_simulated(
+        &self,
+        request: Request<ApproveSimulatedRequest>,
+    ) -> Result<Response<ApproveSimulatedResponse>, Status> {
+        let request = request.into_inner();
+        {
+            let mut rows = self.rows.lock().unwrap();
+            if let Some(row) = rows.get_mut(&request.purchase_id) {
+                row.state = PurchaseState::CardIssued;
+            }
+        }
+        Ok(Response::new(ApproveSimulatedResponse {
+            purchase: Some(Purchase {
+                purchase_id: request.purchase_id,
+                user_id: String::new(),
+                request_id: String::new(),
+                arm: rpc::arm_to_i32(Arm::B),
+                state: rpc::state_to_i32(PurchaseState::CardIssued),
+                attempt_no: 1,
+                simulated: true,
+                agent_cart_total_cents: None,
+            }),
+            idempotent_replay: false,
+            error_code: String::new(),
+        }))
+    }
+
+    async fn list_purchases(
+        &self,
+        _request: Request<ListPurchasesRequest>,
+    ) -> Result<Response<ListPurchasesResponse>, Status> {
+        Ok(Response::new(ListPurchasesResponse {
+            purchases: vec![],
+        }))
+    }
+
+    async fn ensure_sim_user(
+        &self,
+        request: Request<EnsureSimUserRequest>,
+    ) -> Result<Response<EnsureSimUserResponse>, Status> {
+        Ok(Response::new(EnsureSimUserResponse {
+            user_id: request.into_inner().user_id,
+            created: true,
+        }))
     }
 
     async fn get_card(

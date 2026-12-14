@@ -15,6 +15,21 @@ npm run build --prefix web
 
 Rust 1.100.1 (`rust-toolchain.toml`). No unit tests.
 
+## Run locally
+
+Full stack for a human to inspect end to end: Postgres in Docker, the four Rust services (store, gateway, runner, intent) as host binaries with the simulated issuer and scripted agent, and the web app on http://localhost:3000. Needs Rust (per `rust-toolchain.toml`), `protoc`, Docker, and Node 20+.
+
+```bash
+infra/run-local.sh up      # builds, starts postgres + 4 services + web (logs in target/local-logs/)
+curl -s http://127.0.0.1:3000/api/health
+infra/run-baseline.sh      # optional: 1000-run seeded load test via the web server -> baselines/load-seed1.json
+infra/run-local.sh down    # stop the services, web and postgres
+```
+
+Port 5432 must be free (stop any e2e test postgres first). The e2e test command is `HARNESS_E2E_LOCAL=1 cargo test --manifest-path tests/Cargo.toml --test e2e -- --test-threads=1` after `cargo build --workspace` and `cargo build --manifest-path services/store/Cargo.toml`.
+
+Weekly cheap-model batch: `infra/weekly-cheap-model.sh` (skips without `LLM_API_KEY`). Stripe parity run: documented only, see `docs/stripe-parity.md`.
+
 ## Boot
 
 ```bash
