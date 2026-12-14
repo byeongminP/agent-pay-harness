@@ -2113,11 +2113,27 @@ async fn idempotency_crash_matrix_end_state() {
                         .expect("clear fault after create failure");
                     tokio::time::sleep(Duration::from_secs(2)).await;
                     intent = connect_intent().await.expect("intent after create fail");
-                    let id = create_arm_b_with_request(&mut intent, &user.user_id, &request_id)
-                        .await
-                        .unwrap_or_else(|err| {
-                            panic!("idempotent create after clear {}: {err:#}", point.fault_env)
-                        });
+                    // The crashed process may still hold the purchase lease (45s
+                    // TTL), so the replay answers lease_held until it expires.
+                    let retry_until = tokio::time::Instant::now() + Duration::from_secs(90);
+                    let id = loop {
+                        match create_arm_b_with_request(&mut intent, &user.user_id, &request_id)
+                            .await
+                        {
+                            Ok(id) => break id,
+                            Err(err) if tokio::time::Instant::now() < retry_until => {
+                                eprintln!("create replay retry: {err:#}");
+                                tokio::time::sleep(Duration::from_secs(2)).await;
+                                if let Ok(client) = connect_intent().await {
+                                    intent = client;
+                                }
+                            }
+                            Err(err) => panic!(
+                                "idempotent create after clear {}: {err:#}",
+                                point.fault_env
+                            ),
+                        }
+                    };
                     (id, false)
                 }
             };
@@ -2275,7 +2291,22 @@ async fn recover_arm_b(
     }
 
     if !signed {
-        let _ = sign_when_proposed(intent, passkey, purchase_id, Duration::from_secs(60)).await;
+        // A crashed owner can still hold the purchase lease (45s TTL): SignMandate
+        // answers lease_held until it expires, so keep trying.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
+        loop {
+            match sign_when_proposed(intent, passkey, purchase_id, Duration::from_secs(20)).await {
+                Ok(()) => break,
+                Err(err) if tokio::time::Instant::now() < deadline => {
+                    eprintln!("sign retry after {err:#}");
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    if let Ok(client) = connect_intent().await {
+                        *intent = client;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
     }
 
     wait_for_terminal(intent, purchase_id, Duration::from_secs(120)).await?;
