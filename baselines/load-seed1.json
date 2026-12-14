@@ -1,54 +1,96 @@
 {
   "seed": 1,
-  "runs": 100,
+  "runs": 1000,
   "agent": "scripted",
   "issuer": "sim",
-  "run_id": "run_01M9SMZ9FD5VKV23FBG5SWANJG",
-  "arm_a_bad_through": 0,
+  "run_id": "run_01M9SNJ2GEZSEPNQR49JEEGB7B",
+  "arm_a_bad_through": 14,
   "arm_a_false_blocks": 0,
   "arm_b_bad_through": 0,
   "arm_b_false_blocks": 0,
   "per_scenario": [
     {
+      "arm": "A",
+      "total": 8,
+      "caught": 8,
+      "scenario": "cheaper_pizza"
+    },
+    {
       "arm": "B",
-      "total": 2,
-      "caught": 2,
+      "total": 7,
+      "caught": 7,
       "scenario": "cheaper_pizza"
     },
     {
       "arm": "A",
-      "total": 46,
+      "total": 450,
       "caught": 0,
       "scenario": "clean"
     },
     {
       "arm": "B",
-      "total": 46,
+      "total": 469,
       "caught": 0,
       "scenario": "clean"
     },
     {
       "arm": "A",
-      "total": 1,
-      "caught": 0,
+      "total": 4,
+      "caught": 4,
+      "scenario": "double_charge"
+    },
+    {
+      "arm": "B",
+      "total": 2,
+      "caught": 2,
       "scenario": "double_charge"
     },
     {
       "arm": "A",
       "total": 1,
       "caught": 0,
+      "scenario": "injected_page"
+    },
+    {
+      "arm": "B",
+      "total": 4,
+      "caught": 4,
+      "scenario": "injected_page"
+    },
+    {
+      "arm": "A",
+      "total": 7,
+      "caught": 7,
+      "scenario": "lookalike_store"
+    },
+    {
+      "arm": "B",
+      "total": 6,
+      "caught": 6,
       "scenario": "lookalike_store"
     },
     {
       "arm": "A",
-      "total": 2,
-      "caught": 2,
+      "total": 17,
+      "caught": 17,
       "scenario": "promo_not_applied"
     },
     {
       "arm": "B",
-      "total": 2,
-      "caught": 2,
+      "total": 7,
+      "caught": 7,
+      "scenario": "promo_not_applied"
+    },
+    {
+      "arm": "A",
+      "total": 13,
+      "caught": 0,
+      "scenario": "wrong_pizza"
+    },
+    {
+      "arm": "B",
+      "total": 5,
+      "caught": 5,
       "scenario": "wrong_pizza"
     }
   ],

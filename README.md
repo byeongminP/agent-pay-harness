@@ -22,7 +22,7 @@ Full stack for a human to inspect end to end: Postgres in Docker, the four Rust 
 ```bash
 infra/run-local.sh up      # builds, starts postgres + 4 services + web (logs in target/local-logs/)
 curl -s http://127.0.0.1:3000/api/health
-infra/run-baseline.sh      # optional: 100-run seeded load test via the web server -> baselines/load-seed1.json
+infra/run-baseline.sh      # optional: 1000-run seeded load test via the web server -> baselines/load-seed1.json
 infra/run-local.sh down    # stop the services, web and postgres
 ```
 
