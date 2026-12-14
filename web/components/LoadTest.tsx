@@ -58,12 +58,11 @@ export function LoadTest({
           </div>
           {load.rows.map((row) => {
             const selected = logScenario === row.id;
-            const highlighted = selected || (!logScenario && row.id === "promo");
             return (
               <button
                 key={row.id}
                 type="button"
-                className={`tr${highlighted ? " hov" : ""}${selected ? " sel" : ""}`}
+                className={`tr${selected ? " hov sel" : ""}`}
                 onClick={() => onScenario(row.id)}
               >
                 <div className="nm">{row.name}</div>

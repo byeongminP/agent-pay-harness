@@ -159,7 +159,7 @@ export function Harness({ screen }: { screen: string }) {
           <ChatReplay key={state.arm} arm={state.arm} onPurchase={onPurchase} />
           <form className="input disabled" onSubmit={(event) => event.preventDefault()} aria-disabled>
             <div className="ic" aria-hidden>+</div>
-            <input aria-label="Message" placeholder="Replay only: live requests are disabled" disabled />
+            <input aria-label="Message" placeholder="Replaying chat logs" disabled />
             <div className="ic" aria-hidden>
               <MicIcon />
             </div>
