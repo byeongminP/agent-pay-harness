@@ -1,8 +1,11 @@
+import { usePresence } from "./presence";
 import { ShieldOff, ShieldOn } from "./icons";
 
-export function InfoPane({ onClose }: { onClose: () => void }) {
+export function InfoPane({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { mounted, leaving } = usePresence(open, 200);
+  if (!mounted) return null;
   return (
-    <>
+    <div className={leaving ? "layer leaving" : "layer"}>
       <button className="scrim" type="button" aria-label="Close info" onClick={onClose} />
       <div className="pane" role="dialog" aria-label="Agent Pay Harness">
         <div className="ph">
@@ -43,6 +46,6 @@ export function InfoPane({ onClose }: { onClose: () => void }) {
           </div>
         </div>
       </div>
-    </>
+    </div>
   );
 }

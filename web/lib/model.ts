@@ -16,7 +16,7 @@ type CartLine = { label: string; amount: string };
 export type ChatNode =
   | { kind: "user"; text: string }
   | { kind: "bub"; text: string }
-  | { kind: "pill"; tone: "dark" | "amb" | "plain" | "gray"; text: string; dot?: Dot }
+  | { kind: "pill"; tone: "dark" | "amb" | "plain" | "gray"; text: string; dot?: Dot; busy?: boolean }
   | {
       kind: "cart";
       merchant: string;

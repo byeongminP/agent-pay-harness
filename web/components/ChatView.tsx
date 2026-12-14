@@ -1,16 +1,22 @@
+"use client";
+
+import { useEffect, useRef } from "react";
 import type { ChatNode, PurchaseCard } from "@/lib/model";
 import { tonysLines } from "@/lib/fixtures";
+import { usePresence } from "./presence";
 
 export function PurchaseStack({ items, hidden }: { items: PurchaseCard[]; hidden: boolean }) {
-  if (hidden) return null;
+  const { mounted, leaving } = usePresence(!hidden, 200);
+  if (!mounted) return null;
+  const cls = leaving ? " leaving" : "";
   return (
     <>
-      <div className="pstack">
+      <div className={`pstack${cls}`}>
         {items.map((item) => (
           <PurchaseCardView key={item.id} item={item} />
         ))}
       </div>
-      <div className="prow">
+      <div className={`prow${cls}`}>
         {items.map((item) => (
           <PurchaseCardView key={item.id} item={item} />
         ))}
@@ -41,14 +47,14 @@ function CartCard({
   lines,
   total,
   approve,
-  onApprove,
+  pressing,
 }: {
   merchant: string;
   signed: boolean;
   lines: { label: string; amount: string }[];
   total: string;
   approve: boolean;
-  onApprove?: () => void;
+  pressing?: boolean;
 }) {
   return (
     <div className="cart">
@@ -68,7 +74,7 @@ function CartCard({
       </div>
       {approve ? (
         <div className="arow">
-          <button className="approve" type="button" onClick={onApprove}>
+          <button className={pressing ? "approve pressed" : "approve"} type="button" tabIndex={-1} aria-disabled>
             Approve
           </button>
         </div>
@@ -77,16 +83,21 @@ function CartCard({
   );
 }
 
-export function ChatThread({ nodes, onApprove, notice }: { nodes: ChatNode[]; onApprove: () => void; notice: string | null }) {
+export function ChatThread({ nodes, typing, pressing }: { nodes: ChatNode[]; typing: boolean; pressing: boolean }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = box.current;
+    if (el) el.scrollTo({ top: el.scrollHeight });
+  }, [nodes.length, typing]);
   return (
-    <div className="chat">
+    <div className="chat" ref={box}>
       {nodes.map((node, index) => {
         if (node.kind === "user") return <div className="user" key={index}>{node.text}</div>;
         if (node.kind === "bub") return <div className="bub" key={index}>{node.text}</div>;
         if (node.kind === "pill") {
           return (
             <div className={`pill ${node.tone === "plain" ? "" : node.tone}`} key={index}>
-              {node.dot ? <span className={`dot ${node.dot}`} /> : null}
+              {node.dot ? <span className={`dot ${node.dot}${node.busy ? " busy" : ""}`} /> : null}
               {node.text}
             </div>
           );
@@ -100,7 +111,7 @@ export function ChatThread({ nodes, onApprove, notice }: { nodes: ChatNode[]; on
               lines={node.lines}
               total={node.total}
               approve={node.approve}
-              onApprove={onApprove}
+              pressing={pressing}
             />
           );
         }
@@ -119,10 +130,11 @@ export function ChatThread({ nodes, onApprove, notice }: { nodes: ChatNode[]; on
           </div>
         );
       })}
-      {notice ? (
-        <div className="pill amb">
-          <span className="dot a" />
-          {notice}
+      {typing ? (
+        <div className="bub typing" aria-label="Assistant is typing">
+          <i />
+          <i />
+          <i />
         </div>
       ) : null}
     </div>
