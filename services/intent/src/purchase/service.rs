@@ -147,7 +147,7 @@ impl PurchaseService {
     ) -> Result<Vec<PurchaseSummaryRow>, PurchaseError> {
         let limit = i64::from(limit.clamp(1, 100));
         let client = self.pool.get().await?;
-        db::list_purchases_for_user(&*client, user_id.as_str(), limit).await
+        db::list_purchases_for_user(&client, user_id.as_str(), limit).await
     }
 
     /// Complete `awaiting_signature` for a simulated purchase without WebAuthn.
