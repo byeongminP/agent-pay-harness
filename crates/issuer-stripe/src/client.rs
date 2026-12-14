@@ -645,7 +645,7 @@ fn parse_sensitive(body: &[u8], requested_id: &str) -> Result<SensitiveCard, Iss
         ));
     }
     if let Some(last4) = last4 {
-        if pan.len() < 4 || &pan[pan.len() - 4..] != last4 {
+        if pan.len() < 4 || pan[pan.len() - 4..] != last4 {
             return Err(IssuerError::Rejected("card details did not match".into()));
         }
     }
