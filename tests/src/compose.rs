@@ -80,8 +80,11 @@ impl Compose {
                 .status();
             stack.spec = FaultSpec::none();
             stack.start_all()?;
-            // Tiny HTTP stub for /api/health on :3000 (smoke test only).
-            spawn_web_stub();
+            // Real `next start` on :3000 (SSE needs it); stub only without Node.
+            if let Err(err) = stack.start_web(&self.root) {
+                eprintln!("web: real Next server unavailable ({err:#}); using health stub");
+                spawn_web_stub();
+            }
             return Ok(());
         }
         let build = std::env::var_os("HARNESS_E2E_BUILD").is_some();
