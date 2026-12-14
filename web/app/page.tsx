@@ -1,8 +1,13 @@
-export default function Home() {
-  return (
-    <main>
-      <h1>Agent Pay Harness</h1>
-      <p>Web shell. The browser does not call gRPC.</p>
-    </main>
-  );
+import { Harness } from "@/components/Harness";
+
+export const dynamic = "force-dynamic";
+
+export default async function Page({
+  searchParams,
+}: {
+  searchParams: Promise<{ screen?: string }>;
+}) {
+  const params = await searchParams;
+  const screen = params.screen && /^0[1-9]$/.test(params.screen) ? params.screen : "01";
+  return <Harness screen={screen} />;
 }

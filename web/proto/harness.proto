@@ -1,0 +1,313 @@
+syntax = "proto3";
+
+package harness.v1;
+
+// Frozen by Wave 0. Field numbers do not change without a contract-change PR.
+// Servers reject ARM_UNSPECIFIED and PURCHASE_STATE_UNSPECIFIED.
+
+enum Arm {
+  ARM_UNSPECIFIED = 0;
+  ARM_A = 1;
+  ARM_B = 2;
+}
+
+enum PurchaseState {
+  PURCHASE_STATE_UNSPECIFIED = 0;
+  PURCHASE_STATE_CREATED = 1;
+  PURCHASE_STATE_AGENT_RUNNING = 2;
+  PURCHASE_STATE_AWAITING_SIGNATURE = 3;
+  PURCHASE_STATE_LOCKING_CART = 4;
+  PURCHASE_STATE_ISSUING_CARD = 5;
+  PURCHASE_STATE_CARD_ISSUED = 6;
+  PURCHASE_STATE_CHECKING_OUT = 7;
+  PURCHASE_STATE_RETRYING = 8;
+  PURCHASE_STATE_AWAITING_RECEIPT = 9;
+  PURCHASE_STATE_CANCELING_CARD = 10;
+  PURCHASE_STATE_CONFIRMED = 11;
+  PURCHASE_STATE_BAD_BUY = 12;
+  PURCHASE_STATE_EXPIRED = 13;
+  PURCHASE_STATE_AGENT_FAILED = 14;
+}
+
+message CartItem {
+  string name = 1;
+  int64 qty = 2;
+  int64 amount_cents = 3;
+}
+
+message Promo {
+  string code = 1;
+  int64 amount_cents = 2;
+}
+
+message SignedCart {
+  string signed_cart_id = 1;
+  string merchant_id = 2;
+  repeated CartItem items = 3;
+  int64 tax_cents = 4;
+  Promo promo = 5;
+  int64 total_cents = 6;
+  string currency = 7;
+  string store_signature = 8;
+  string cart_json = 9;
+}
+
+message PasskeyAssertion {
+  string credential_id = 1;
+  bytes authenticator_data = 2;
+  bytes client_data_json = 3;
+  bytes signature = 4;
+}
+
+message Purchase {
+  string purchase_id = 1;
+  string user_id = 2;
+  string request_id = 3;
+  Arm arm = 4;
+  PurchaseState state = 5;
+  int32 attempt_no = 6;
+  bool simulated = 7;
+  optional int64 agent_cart_total_cents = 8;
+}
+
+message CreatePurchaseRequest {
+  string request_id = 1;
+  Arm arm = 2;
+  string user_id = 3;
+  string prompt = 4;
+  bool simulated = 5;
+}
+
+message CreatePurchaseResponse {
+  Purchase purchase = 1;
+  bool idempotent_replay = 2;
+}
+
+message ProposeCartRequest {
+  string purchase_id = 1;
+  SignedCart cart = 2;
+}
+
+message ProposeCartResponse {
+  Purchase purchase = 1;
+  string mandate_id = 2;
+  string canonical_json = 3;
+  string mandate_hash_hex = 4;
+  string webauthn_challenge_b64url = 5;
+  bool idempotent_replay = 6;
+}
+
+message SignMandateRequest {
+  string purchase_id = 1;
+  string signed_cart_id = 2;
+  string mandate_id = 3;
+  PasskeyAssertion assertion = 4;
+}
+
+message SignMandateResponse {
+  Purchase purchase = 1;
+  bool idempotent_replay = 2;
+  string error_code = 3;
+}
+
+message GetCardRequest {
+  string purchase_id = 1;
+}
+
+message GetCardResponse {
+  string purchase_id = 1;
+  string card_id = 2;
+  string pan = 3;
+  uint32 exp_month = 4;
+  uint32 exp_year = 5;
+  string cvc = 6;
+  string last4 = 7;
+}
+
+message Receipt {
+  string order_id = 1;
+  string purchase_id = 2;
+  string merchant_id = 3;
+  repeated CartItem items = 4;
+  int64 tax_cents = 5;
+  Promo promo = 6;
+  int64 total_cents = 7;
+  string currency = 8;
+  string store_signature = 9;
+}
+
+message PostReceiptRequest {
+  string purchase_id = 1;
+  Receipt receipt = 2;
+}
+
+message PostReceiptResponse {
+  Purchase purchase = 1;
+  string check_result = 2;
+  string check_reason = 3;
+  bool idempotent_replay = 4;
+}
+
+message GetPurchaseRequest {
+  string purchase_id = 1;
+}
+
+message WatchPurchaseRequest {
+  string purchase_id = 1;
+  int64 after_seq = 2;
+}
+
+message PurchaseEvent {
+  string purchase_id = 1;
+  int64 seq = 2;
+  string event_type = 3;
+  string idem_key = 4;
+  string payload_json = 5;
+  string at = 6;
+  PurchaseState state = 7;
+}
+
+message ReportCheckoutCartRequest {
+  string purchase_id = 1;
+  int32 attempt_no = 2;
+  repeated CartItem items = 3;
+  int64 tax_cents = 4;
+  Promo promo = 5;
+  int64 total_cents = 6;
+  string currency = 7;
+}
+
+message ReportCheckoutCartResponse {
+  Purchase purchase = 1;
+}
+
+message BeginRegistrationRequest {
+  string display_name = 1;
+}
+
+message BeginRegistrationResponse {
+  string user_id = 1;
+  string ceremony_json = 2;
+}
+
+message FinishRegistrationRequest {
+  string user_id = 1;
+  string credential_json = 2;
+}
+
+message FinishRegistrationResponse {
+  string user_id = 1;
+  string credential_id = 2;
+}
+
+message BeginAuthenticationRequest {
+  string user_id = 1;
+}
+
+message BeginAuthenticationResponse {
+  string user_id = 1;
+  string ceremony_json = 2;
+}
+
+message FinishAuthenticationRequest {
+  string user_id = 1;
+  string credential_json = 2;
+}
+
+message FinishAuthenticationResponse {
+  string user_id = 1;
+}
+
+service IntentService {
+  rpc CreatePurchase(CreatePurchaseRequest) returns (CreatePurchaseResponse);
+  rpc ProposeCart(ProposeCartRequest) returns (ProposeCartResponse);
+  rpc SignMandate(SignMandateRequest) returns (SignMandateResponse);
+  rpc GetCard(GetCardRequest) returns (GetCardResponse);
+  rpc PostReceipt(PostReceiptRequest) returns (PostReceiptResponse);
+  rpc GetPurchase(GetPurchaseRequest) returns (Purchase);
+  rpc WatchPurchase(WatchPurchaseRequest) returns (stream PurchaseEvent);
+  rpc ReportCheckoutCart(ReportCheckoutCartRequest) returns (ReportCheckoutCartResponse);
+  rpc BeginRegistration(BeginRegistrationRequest) returns (BeginRegistrationResponse);
+  rpc FinishRegistration(FinishRegistrationRequest) returns (FinishRegistrationResponse);
+  rpc BeginAuthentication(BeginAuthenticationRequest) returns (BeginAuthenticationResponse);
+  rpc FinishAuthentication(FinishAuthenticationRequest) returns (FinishAuthenticationResponse);
+}
+
+message StartPurchaseRequest {
+  string purchase_id = 1;
+  Arm arm = 2;
+  string prompt = 3;
+  bool simulated = 4;
+}
+
+message StartPurchaseResponse {
+  string purchase_id = 1;
+  bool accepted = 2;
+}
+
+message StartLoadRunRequest {
+  string run_id = 1;
+  int64 seed = 2;
+  string agent = 3;
+  string issuer = 4;
+  uint32 runs = 5;
+}
+
+message StartLoadRunResponse {
+  string run_id = 1;
+  bool accepted = 2;
+}
+
+service RunnerService {
+  rpc StartPurchase(StartPurchaseRequest) returns (StartPurchaseResponse);
+  rpc StartLoadRun(StartLoadRunRequest) returns (StartLoadRunResponse);
+}
+
+message LockCartRequest {
+  string purchase_id = 1;
+  string signed_cart_id = 2;
+  Arm arm = 3;
+}
+
+message LockCartResponse {
+  string purchase_id = 1;
+  string signed_cart_id = 2;
+  Arm arm = 3;
+  bool locked = 4;
+  bool idempotent_replay = 5;
+}
+
+service StoreService {
+  rpc LockCart(LockCartRequest) returns (LockCartResponse);
+}
+
+message AuthorizationRecord {
+  string authorization_id = 1;
+  string card_id = 2;
+  string purchase_id = 3;
+  Arm arm = 4;
+  int64 amount_cents = 5;
+  string merchant = 6;
+  bool approved = 7;
+  string reason = 8;
+  int64 decide_ms = 9;
+  bool deadline_hit = 10;
+  optional string final_status = 11;
+}
+
+message ListAuthorizationsRequest {
+  string purchase_id = 1;
+}
+
+message ListAuthorizationsResponse {
+  repeated AuthorizationRecord authorizations = 1;
+}
+
+message GetAuthorizationRequest {
+  string authorization_id = 1;
+}
+
+service GatewayService {
+  rpc ListAuthorizations(ListAuthorizationsRequest) returns (ListAuthorizationsResponse);
+  rpc GetAuthorization(GetAuthorizationRequest) returns (AuthorizationRecord);
+}

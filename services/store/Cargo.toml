@@ -1,0 +1,32 @@
+[workspace]
+resolver = "2"
+
+[package]
+name = "store-service"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "store"
+path = "src/main.rs"
+
+[dependencies]
+axum = "0.7"
+base64 = "0.22"
+core-types = { path = "../../crates/core-types" }
+ed25519-dalek = "2.1"
+faults = { path = "../../crates/faults" }
+hex = "0.4"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rpc = { path = "../../crates/rpc" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+telemetry = { path = "../../crates/telemetry" }
+thiserror = "1"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-postgres = { version = "0.7", default-features = false, features = ["runtime", "with-serde_json-1"] }
+tokio-stream = "0.1"
+tonic = "0.12"
+tonic-health = "0.12"
+tracing = "0.1"

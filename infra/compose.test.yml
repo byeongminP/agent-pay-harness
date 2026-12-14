@@ -1,0 +1,29 @@
+# Compose test profile (spec §10, §13 chunk H).
+#
+# No Toxiproxy. Faults are environment on the four Rust processes:
+#   FAULT=<point>=<action>[,...]   crash / drop / delay:<ms>
+#   STORE_FAULT=withhold_receipt|wrong_item|duplicate_receipt|slow_response
+#   SIM_FAULT=lose_approval|duplicate_webhook|out_of_order
+#
+# From the repo root:
+#   docker compose -f docker-compose.yml -f infra/compose.test.yml -p harness-test up --build -d
+#
+# Host ports match the base file. Do not run this project beside the dev stack.
+
+name: harness-test
+
+services:
+  intent:
+    environment:
+      FAULT: ${FAULT:-}
+      SIM_FAULT: ${SIM_FAULT:-}
+  gateway:
+    environment:
+      FAULT: ${FAULT:-}
+  runner:
+    environment:
+      FAULT: ${FAULT:-}
+  store:
+    environment:
+      FAULT: ${FAULT:-}
+      STORE_FAULT: ${STORE_FAULT:-}
