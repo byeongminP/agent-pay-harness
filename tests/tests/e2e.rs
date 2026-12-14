@@ -197,7 +197,6 @@ struct ProposedCart {
     mandate_id: String,
     signed_cart_id: String,
     challenge: Vec<u8>,
-    challenge_b64: String,
 }
 
 #[tokio::test]
@@ -601,7 +600,6 @@ fn proposed_from_payload(proposed: &Value) -> ProposedCart {
         mandate_id,
         signed_cart_id,
         challenge,
-        challenge_b64,
     }
 }
 
