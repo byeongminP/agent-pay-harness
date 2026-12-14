@@ -29,8 +29,8 @@ Purchase flow:
 
 1. The runner (scripted agent or LLM) asks the store for a cart and `intent` records the proposed cart.
 2. The user reviews the cart in the web UI and signs the CartMandate (RFC 8785 canonical JSON, SHA-256 as the WebAuthn challenge) with a passkey.
-3. `intent` asks the store to lock the cart (arm B).
-4. `intent` issues a single-use card through the `Issuer` trait with a spending limit equal to the signed total.
+3. Arm B only: `intent` asks the store to lock the signed cart. Arm A records no lock.
+4. `intent` issues a single-use card through the `Issuer` trait. The spending limit is the signed mandate total on arm B and the agent's own checkout cart total (`agent_cart_total_cents`) on arm A.
 5. The agent checks out at the store, which charges the card.
 6. The issuer sends a real-time authorization to `gateway`, which runs `decide` for the purchase's arm and answers within 1.5 s (300 ms database budget).
 7. The store returns a signed receipt, `intent` checks it against the cart and marks the purchase complete.
