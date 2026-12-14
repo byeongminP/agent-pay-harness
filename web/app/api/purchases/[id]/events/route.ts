@@ -1,5 +1,4 @@
-import { appendEvent } from "@/lib/cache";
-import { GrpcError, watchPurchase } from "@/lib/grpc";
+import { watchPurchase } from "@/lib/grpc";
 import type { PurchaseEvent } from "@/lib/events";
 
 export const runtime = "nodejs";
@@ -56,16 +55,13 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
           const result = await watchPurchase(id, after, request.signal, (event: PurchaseEvent) => {
             if (event.seq <= after) return;
             after = event.seq;
-            appendEvent(event);
             send(`id: ${event.seq}\ndata: ${JSON.stringify(event)}\n\n`);
           });
           if (result === "aborted" || request.signal.aborted) break;
           await sleep(1000, request.signal);
         }
-      } catch (err) {
-        if (!(err instanceof GrpcError)) {
-          /* keep the stream quiet; the browser reconnects with Last-Event-ID */
-        }
+      } catch {
+        // The browser reconnects with Last-Event-ID.
       } finally {
         close();
       }

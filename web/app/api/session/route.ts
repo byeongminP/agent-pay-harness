@@ -1,4 +1,4 @@
-import { finishRegistration, GrpcError } from "@/lib/grpc";
+import { finishRegistration } from "@/lib/grpc";
 import { ensureSession, readSession, sessionCookie } from "@/lib/session";
 
 export const runtime = "nodejs";
@@ -38,8 +38,7 @@ export async function GET(request: Request) {
       status: 200,
       headers: { "content-type": "application/json", "set-cookie": sessionCookie(session) },
     });
-  } catch (err) {
-    if (err instanceof GrpcError) return Response.json({ error: "unavailable" }, { status: 503 });
+  } catch {
     return Response.json({ error: "unavailable" }, { status: 503 });
   }
 }
@@ -59,8 +58,7 @@ export async function POST(request: Request) {
       status: 200,
       headers: { "content-type": "application/json", "set-cookie": sessionCookie(session) },
     });
-  } catch (err) {
-    if (err instanceof GrpcError) return Response.json({ error: "unavailable" }, { status: 503 });
+  } catch {
     return Response.json({ error: "unavailable" }, { status: 503 });
   }
 }

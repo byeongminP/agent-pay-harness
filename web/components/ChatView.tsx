@@ -35,7 +35,7 @@ function PurchaseCardView({ item }: { item: PurchaseCard }) {
   );
 }
 
-export function CartCard({
+function CartCard({
   merchant,
   signed,
   lines,

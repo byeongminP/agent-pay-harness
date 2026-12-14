@@ -226,13 +226,13 @@ function runner(): Promise<{ client: RunnerClient; address: string }> {
   return runnerClient;
 }
 
-export function parseArm(value: unknown): Arm | null {
+function parseArm(value: unknown): Arm | null {
   if (value === "ARM_A" || value === 1 || value === "1") return "A";
   if (value === "ARM_B" || value === 2 || value === "2") return "B";
   return null;
 }
 
-export function parseState(value: unknown): string {
+function parseState(value: unknown): string {
   const key = String(value ?? "");
   return STATE_BY_NAME[key] ?? STATE_BY_NUMBER[key] ?? "created";
 }
@@ -446,7 +446,7 @@ function parsePayload(json: string | undefined): { ui?: UiPayload } {
   return {};
 }
 
-export function normalizeEvent(raw: RawEvent): PurchaseEvent {
+function normalizeEvent(raw: RawEvent): PurchaseEvent {
   return {
     purchaseId: raw.purchaseId ?? "",
     seq: Number(raw.seq ?? 0),

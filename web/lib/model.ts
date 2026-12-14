@@ -1,6 +1,6 @@
 import type { Arm } from "./events";
 
-export type Dot = "a" | "g" | "r" | "gray";
+type Dot = "a" | "g" | "r" | "gray";
 
 export type PurchaseCard = {
   id: string;
@@ -11,7 +11,7 @@ export type PurchaseCard = {
   outline?: "blk" | "bad";
 };
 
-export type CartLine = { label: string; amount: string };
+type CartLine = { label: string; amount: string };
 
 export type ChatNode =
   | { kind: "user"; text: string }

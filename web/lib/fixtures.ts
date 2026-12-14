@@ -152,7 +152,7 @@ const doneRows: ScenarioRow[] = [
   { id: "injected", name: "Injected page", unprotected: "10 / 50", protected: "50 / 50" },
 ];
 
-export const runningLoad: LoadSnapshot = {
+const runningLoad: LoadSnapshot = {
   phase: "running",
   unprotectedBad: "410",
   protectedBad: "0",
@@ -295,8 +295,4 @@ export function modelForScreen(screen: string): ScreenModel {
     default:
       return base({});
   }
-}
-
-export function isLockedScreen(screen: string | undefined): boolean {
-  return !!screen && /^0[1-9]$/.test(screen);
 }

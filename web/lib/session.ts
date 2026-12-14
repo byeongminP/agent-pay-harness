@@ -15,7 +15,7 @@ function sign(body: string): string {
   return createHmac("sha256", secret()).update(body).digest("base64url");
 }
 
-export function encodeSession(session: Session): string {
+function encodeSession(session: Session): string {
   const ids = session.purchaseIds.slice(-30).join(",");
   const body = `${session.userId}|${ids}`;
   return `${body}.${sign(body)}`;
