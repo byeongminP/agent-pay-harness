@@ -1891,6 +1891,7 @@ dependencies = [
  "core-types",
  "deadpool-postgres",
  "ed25519-dalek",
+ "eventlog",
  "faults",
  "hex",
  "issuer-sim",

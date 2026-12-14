@@ -207,14 +207,15 @@ async fn drive_purchase(
             "LLM_API_KEY is not set; scripted mode does not need it".into(),
         ));
     }
-    let intent = IntentClient::connect(&app.config.intent_grpc_url).await?;
+    let intent =
+        IntentClient::connect(&app.config.intent_grpc_url, &app.config.intent_http_url).await?;
     let store = StoreClient::new(app.config.store_http_url.clone())?;
     let scenario = scenario_from_prompt(&prompt);
     let outcome = run_purchase(
         &intent,
         &store,
         PurchaseJob {
-            purchase_id,
+            purchase_id: purchase_id.clone(),
             arm,
             prompt,
             scenario,
@@ -235,8 +236,14 @@ async fn drive_purchase(
     if outcome.agent_failed {
         tracing::warn!(
             purchase_id = %outcome.purchase_id,
-            "agent failed; intent owns the agent_failed state"
+            "agent failed; reporting to intent"
         );
+        if let Err(err) = intent
+            .report_agent_failed(&purchase_id, "agent_failed")
+            .await
+        {
+            tracing::warn!(purchase_id = %purchase_id, error = %err, "could not mark agent_failed");
+        }
     }
     Ok(())
 }

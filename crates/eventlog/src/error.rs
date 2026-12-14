@@ -32,4 +32,7 @@ pub enum EventLogError {
     Db(#[from] sqlx::Error),
     #[error(transparent)]
     Fault(#[from] faults::Dropped),
+    /// Transport or adapter failures outside sqlx (e.g. gateway gRPC).
+    #[error("{0}")]
+    Other(String),
 }

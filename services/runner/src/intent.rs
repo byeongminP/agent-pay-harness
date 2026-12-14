@@ -16,6 +16,8 @@ use tonic::transport::Channel;
 #[derive(Clone)]
 pub struct IntentClient {
     channel: Channel,
+    http: reqwest::Client,
+    http_base: String,
 }
 
 #[derive(Debug, Clone)]
@@ -34,8 +36,8 @@ pub struct CreatedPurchase {
 }
 
 impl IntentClient {
-    pub async fn connect(url: &str) -> Result<Self, RunnerError> {
-        let endpoint = tonic::transport::Endpoint::from_shared(url.to_string())
+    pub async fn connect(grpc_url: &str, http_url: &str) -> Result<Self, RunnerError> {
+        let endpoint = tonic::transport::Endpoint::from_shared(grpc_url.to_string())
             .map_err(|err| RunnerError::IntentUnavailable(err.to_string()))?
             .connect_timeout(Duration::from_secs(2))
             .timeout(Duration::from_secs(10));
@@ -43,7 +45,71 @@ impl IntentClient {
             .connect()
             .await
             .map_err(|err| RunnerError::IntentUnavailable(err.to_string()))?;
-        Ok(Self { channel })
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .map_err(|err| RunnerError::IntentUnavailable(err.to_string()))?;
+        Ok(Self {
+            channel,
+            http,
+            http_base: http_url.trim_end_matches('/').to_string(),
+        })
+    }
+
+    /// Intent owns `agent_failed`. The runner reports through the internal HTTP
+    /// path so the frozen gRPC surface stays untouched.
+    pub async fn report_agent_failed(
+        &self,
+        purchase_id: &PurchaseId,
+        reason: &str,
+    ) -> Result<(), RunnerError> {
+        let url = format!("{}/internal/agent_failed", self.http_base);
+        let response = self
+            .http
+            .post(url)
+            .json(&serde_json::json!({
+                "purchase_id": purchase_id.as_str(),
+                "reason": reason,
+            }))
+            .send()
+            .await
+            .map_err(|err| RunnerError::IntentUnavailable(err.to_string()))?;
+        if response.status().is_success() {
+            Ok(())
+        } else {
+            Err(RunnerError::IntentRejected(format!(
+                "agent_failed {}",
+                response.status()
+            )))
+        }
+    }
+
+    pub async fn report_checkout_rejected(
+        &self,
+        purchase_id: &PurchaseId,
+        attempt_no: u32,
+        reason: &str,
+    ) -> Result<(), RunnerError> {
+        let url = format!("{}/internal/checkout_rejected", self.http_base);
+        let response = self
+            .http
+            .post(url)
+            .json(&serde_json::json!({
+                "purchase_id": purchase_id.as_str(),
+                "attempt_no": attempt_no as i32,
+                "reason": reason,
+            }))
+            .send()
+            .await
+            .map_err(|err| RunnerError::IntentUnavailable(err.to_string()))?;
+        if response.status().is_success() {
+            Ok(())
+        } else {
+            Err(RunnerError::IntentRejected(format!(
+                "checkout_rejected {}",
+                response.status()
+            )))
+        }
     }
 
     fn rpc(&self) -> IntentServiceClient<Channel> {

@@ -386,6 +386,47 @@ impl PurchaseService {
         Ok(record)
     }
 
+    /// After `bad_buy_flagged`, move onto `canceling_card` along legal edges so
+    /// the card broker can cancel and land on `bad_buy`.
+    pub async fn begin_cancel_for_flag(
+        &self,
+        purchase_id: &PurchaseId,
+    ) -> Result<PurchaseRecord, PurchaseError> {
+        let mut client = self.pool.get().await?;
+        let tx = client.transaction().await?;
+        let mut row = db::require_row(db::fetch_purchase(&tx, purchase_id.as_str(), true).await?)?;
+        if row.state == PurchaseState::CancelingCard || row.state.is_terminal() {
+            tx.commit().await?;
+            return Ok(row.record());
+        }
+        if row.state == PurchaseState::CheckingOut {
+            self.step(
+                &tx,
+                &mut row,
+                PurchaseState::AwaitingReceipt,
+                EventType::CheckoutCompleted,
+                None,
+                json!({ "order_id": null, "reason": "charged_no_receipt" }),
+                false,
+            )
+            .await?;
+        }
+        if matches!(
+            row.state,
+            PurchaseState::AwaitingReceipt
+                | PurchaseState::Retrying
+                | PurchaseState::CardIssued
+        ) {
+            let from = row.state;
+            machine::change(from, PurchaseState::CancelingCard)?;
+            row.state = PurchaseState::CancelingCard;
+            self.write_state(&tx, &row, from, false).await?;
+        }
+        let record = row.record();
+        tx.commit().await?;
+        Ok(record)
+    }
+
     pub async fn watch(
         &self,
         purchase_id: PurchaseId,

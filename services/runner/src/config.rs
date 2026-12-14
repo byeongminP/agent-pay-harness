@@ -14,6 +14,7 @@ pub struct Config {
     pub http_addr: SocketAddr,
     pub database_url: String,
     pub intent_grpc_url: String,
+    pub intent_http_url: String,
     pub store_http_url: String,
     pub lookalike_http_url: Option<String>,
     pub lookalike_merchant_id: String,
@@ -41,6 +42,7 @@ impl Config {
             database_url: std::env::var("DATABASE_URL")
                 .map_err(|_| RunnerError::Invalid("DATABASE_URL is required".into()))?,
             intent_grpc_url: env_or("INTENT_GRPC_URL", "http://127.0.0.1:50051"),
+            intent_http_url: env_or("INTENT_HTTP_URL", "http://127.0.0.1:8081"),
             store_http_url: env_or("STORE_HTTP_URL", "http://127.0.0.1:8084"),
             lookalike_http_url: non_empty("LOOKALIKE_HTTP_URL"),
             lookalike_merchant_id: env_or("LOOKALIKE_MERCHANT_ID", "tonys-pizzeria"),
@@ -69,6 +71,7 @@ impl Config {
             http_addr: SocketAddr::from(([127, 0, 0, 1], 0)),
             database_url: String::new(),
             intent_grpc_url,
+            intent_http_url: "http://127.0.0.1:8081".into(),
             store_http_url,
             lookalike_http_url: None,
             lookalike_merchant_id: "tonys-pizzeria".into(),

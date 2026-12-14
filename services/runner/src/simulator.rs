@@ -79,7 +79,10 @@ pub async fn start_load(
             );
         }
     }
-    let intent = IntentClient::connect(intent_url).await?;
+    let intent_http = intent_url
+        .replace(":50051", ":8081")
+        .replace("50051", "8081");
+    let intent = IntentClient::connect(intent_url, &intent_http).await?;
     let store = StoreClient::new(request.store_url.clone())?;
     let progress = drive(&intent, &store, &request).await;
     db.save_progress(&request.run_id, &progress).await?;

@@ -379,7 +379,7 @@ async fn llm_complete(State(app): State<LlmFake>, _body: Bytes) -> Json<serde_js
 
 async fn purchase_ok() -> Result<(), String> {
     let intent = spawn_intent().await?;
-    let client = IntentClient::connect(&intent)
+    let client = IntentClient::connect(&intent, "http://127.0.0.1:9")
         .await
         .map_err(|err| err.to_string())?;
 
@@ -540,7 +540,7 @@ async fn load_db_ok() -> Result<(), String> {
         }
     };
     let intent_url = spawn_intent().await?;
-    let intent = IntentClient::connect(&intent_url)
+    let intent = IntentClient::connect(&intent_url, "http://127.0.0.1:9")
         .await
         .map_err(|err| err.to_string())?;
     let store = spawn_store(StoreMode::AlwaysOk).await?;
@@ -608,7 +608,7 @@ async fn stubs_ok() -> Result<(), String> {
         println!("ok stubs-skipped");
         return Ok(());
     }
-    let intent = IntentClient::connect("http://127.0.0.1:50051")
+    let intent = IntentClient::connect("http://127.0.0.1:50051", "http://127.0.0.1:8081")
         .await
         .map_err(|err| err.to_string())?;
     let example = tonys();

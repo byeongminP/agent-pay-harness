@@ -17,6 +17,7 @@ ciborium = "0.2"
 core-types.workspace = true
 deadpool-postgres = "0.14"
 ed25519-dalek = "2.1"
+eventlog.workspace = true
 faults.workspace = true
 issuer-sim.workspace = true
 issuer-stripe.workspace = true

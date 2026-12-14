@@ -3,10 +3,12 @@
 mod auth;
 mod cards;
 mod charge;
+mod decisions;
 mod drive;
 mod issuer;
 mod keys;
 mod grpc_api;
+mod outcome;
 mod purchase;
 
 use std::net::SocketAddr;
@@ -15,13 +17,17 @@ use std::time::Duration;
 
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use eventlog::PgEventLog;
 use rpc::v1::intent_service_server::IntentServiceServer;
+use std::sync::Arc;
 use tokio_postgres::NoTls;
 use tonic::transport::Endpoint;
 
 use crate::cards::CardBroker;
 use crate::charge::ChargeState;
+use crate::decisions::GatewayDecisions;
 use crate::issuer::LiveIssuer;
+use crate::outcome::OutcomeState;
 use crate::purchase::{GrpcCartLocker, GrpcRunner, PurchaseService};
 use crate::grpc_api::IntentRpc;
 
@@ -123,9 +129,25 @@ async fn main() -> ExitCode {
         purchase_config,
     );
     let rpc = IntentRpc::new(auth, purchases.clone(), cards.clone());
-    tokio::spawn(drive::run(purchases, cards));
+    let gateway_grpc = env_or("GATEWAY_GRPC_URL", "http://gateway:50052");
+    let decisions = match GatewayDecisions::connect(&gateway_grpc, pool.clone()).await {
+        Ok(decisions) => Arc::new(decisions) as Arc<dyn eventlog::DecisionSource>,
+        Err(err) => {
+            eprintln!("gateway decisions: {err}");
+            return ExitCode::from(1);
+        }
+    };
+    let event_log = match PgEventLog::connect(&database_url).await {
+        Ok(log) => log,
+        Err(err) => {
+            eprintln!("event log: {err}");
+            return ExitCode::from(1);
+        }
+    };
+    tokio::spawn(drive::run(purchases.clone(), cards, event_log, decisions));
     let charge_state = ChargeState { issuer, pool };
-    match serve(grpc_addr, http_addr, rpc, charge_state).await {
+    let outcome_state = OutcomeState { purchases };
+    match serve(grpc_addr, http_addr, rpc, charge_state, outcome_state).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("{err}");
@@ -139,6 +161,7 @@ async fn serve(
     http_addr: SocketAddr,
     rpc: IntentRpc,
     charge_state: ChargeState,
+    outcome_state: OutcomeState,
 ) -> Result<(), String> {
     let (mut reporter, health) = tonic_health::server::health_reporter();
     reporter
@@ -148,12 +171,23 @@ async fn serve(
         .add_service(health)
         .add_service(IntentServiceServer::new(rpc))
         .serve(grpc_addr);
-    let router = Router::new()
-        .route("/health", get(health_http))
+    let charge = Router::new()
         .route("/internal/charge", post(charge::charge))
         .with_state(charge_state);
-    let listener = tokio::net::TcpListener::bind(http_addr)
+    let outcomes = Router::new()
+        .route("/internal/agent_failed", post(outcome::agent_failed))
+        .route(
+            "/internal/checkout_rejected",
+            post(outcome::checkout_rejected),
+        )
+        .with_state(outcome_state);
+    let router = Router::new()
+        .route("/health", get(health_http))
+        .merge(charge)
+        .merge(outcomes);
+    let listener = tokio::time::timeout(Duration::from_secs(5), tokio::net::TcpListener::bind(http_addr))
         .await
+        .map_err(|_| "http bind timed out".to_string())?
         .map_err(|err| err.to_string())?;
     let http = axum::serve(listener, router);
     tracing::info!(%grpc_addr, %http_addr, "intent listening");
