@@ -1999,6 +1999,7 @@ async fn idempotency_replay_writes() {
                 user_id: user.user_id.clone(),
                 prompt: "Large Margherita, Tony's, PIZZA10".into(),
                 simulated: true,
+                defer_runner: false,
             })
             .await
             .expect("create replay")
