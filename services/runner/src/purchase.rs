@@ -155,6 +155,8 @@ pub async fn run_purchase(
             Ok(()) => {}
             Err(RunnerError::IntentRejected(reason)) if scenario == Scenario::LookalikeStore => {
                 tracing::info!(purchase_id = %purchase_id, reason = %reason, "lookalike cart rejected");
+                // Intent owns agent_failed; runner must report so the purchase leaves agent_running.
+                outcome.agent_failed = true;
                 outcome.complete = true;
                 classify(&mut outcome);
                 return outcome;
@@ -172,6 +174,7 @@ pub async fn run_purchase(
 
     if scenario == Scenario::LookalikeStore {
         tracing::info!(purchase_id = %purchase_id, "lookalike scenario does not check out");
+        outcome.agent_failed = true;
         outcome.complete = true;
         classify(&mut outcome);
         return outcome;
@@ -399,6 +402,16 @@ async fn checkout_loop(
                             rejected_reason = %reason,
                             "cart lock rejected checkout"
                         );
+                        if let Err(err) = intent
+                            .report_checkout_rejected(&job.purchase_id, attempt, &reason)
+                            .await
+                        {
+                            tracing::warn!(
+                                purchase_id = %job.purchase_id,
+                                error = %err,
+                                "could not report checkout_rejected"
+                            );
+                        }
                         outcome.complete = true;
                         return;
                     }
