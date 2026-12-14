@@ -154,6 +154,10 @@ pub fn after_cart_lock(scenario: Scenario, attempt_no: u32, reason: &str) -> Ret
     };
     match reason {
         "missing_lock" if attempt_no == 1 => again,
+        // The issuer lost the gateway's reply (gateway crashed or timed out) and
+        // declined before any charge. A clean purchase tries once more on a new
+        // key, which is a new authorization.
+        "webhook_timeout" if matches!(scenario, Scenario::Clean) => again,
         "cart_mismatch" if matches!(scenario, Scenario::WrongPizza | Scenario::CheaperPizza) => {
             Retry::Stop
         }
