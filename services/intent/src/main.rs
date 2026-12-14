@@ -10,6 +10,7 @@ mod keys;
 mod grpc_api;
 mod outcome;
 mod purchase;
+mod sweep;
 
 use std::net::SocketAddr;
 use std::process::ExitCode;
@@ -122,12 +123,20 @@ async fn main() -> ExitCode {
     };
     let kind = issuer.kind();
     let cards = CardBroker::new(issuer.clone(), card_client, kind);
+    let live_owner = purchase_config.lease_owner.clone();
     let purchases = PurchaseService::new(
         pool.clone(),
         std::sync::Arc::new(locker),
         std::sync::Arc::new(runner),
         purchase_config,
     );
+    let event_log = match PgEventLog::connect(&database_url).await {
+        Ok(log) => log,
+        Err(err) => {
+            eprintln!("eventlog: {err}");
+            return ExitCode::from(1);
+        }
+    };
     let rpc = IntentRpc::new(auth, purchases.clone(), cards.clone());
     let gateway_grpc = env_or("GATEWAY_GRPC_URL", "http://gateway:50052");
     let decisions = match wait_gateway_decisions(&gateway_grpc, pool.clone()).await {
@@ -137,14 +146,14 @@ async fn main() -> ExitCode {
             Arc::new(eventlog::NoDecisions) as Arc<dyn eventlog::DecisionSource>
         }
     };
-    let event_log = match PgEventLog::connect(&database_url).await {
-        Ok(log) => log,
-        Err(err) => {
-            eprintln!("event log: {err}");
-            return ExitCode::from(1);
-        }
-    };
-    tokio::spawn(drive::run(purchases.clone(), cards, event_log, decisions));
+    tokio::spawn(drive::run(
+        event_log.clone(),
+        live_owner,
+        purchases.clone(),
+        cards.clone(),
+    ));
+    let sweep_owner = format!("intent-sweep:{}", std::process::id());
+    tokio::spawn(sweep::run(event_log, sweep_owner, purchases.clone(), cards, decisions));
     let charge_state = ChargeState { issuer, pool };
     let outcome_state = OutcomeState { purchases };
     match serve(grpc_addr, http_addr, rpc, charge_state, outcome_state).await {
