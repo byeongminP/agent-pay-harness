@@ -195,7 +195,7 @@ function unary<Req, Res>(fn: Unary<Req, Res>, request: Req, address: string): Pr
 let intentClient: Promise<{ client: IntentClient; address: string }> | undefined;
 let runnerClient: Promise<{ client: RunnerClient; address: string }> | undefined;
 
-/** Compose publishes intent/runner by name. A local mock listens on 127.0.0.1. */
+/** Compose resolves intent and runner by service name. */
 async function resolveAddr(envName: string, host: string, port: string): Promise<string> {
   if (process.env[envName]) return process.env[envName] as string;
   try {
