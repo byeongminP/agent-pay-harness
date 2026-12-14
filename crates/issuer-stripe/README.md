@@ -15,7 +15,7 @@ There is no Stripe key in this repo. `STRIPE_API_KEY` and `STRIPE_WEBHOOK_SECRET
 - `metadata[merchant_lock]` = the merchant slug (`tonys-pizza`)
 - `metadata[purchase_id]`
 
-The create fails closed unless Stripe echoes that metadata and an all-time limit of exactly those cents. A returned limit below the total is also refused. The slug is not sent as a merchant network id; that control is a private preview and this repo has no network id. See `docs/QUESTIONS.md` C1-Q1.
+The create fails closed unless Stripe echoes that metadata and an all-time limit of exactly those cents. A returned limit below the total is also refused. The slug is not sent as a merchant network id; that control is a private preview and this repo has no network id.
 
 Unless `STRIPE_CARDHOLDER_ID` is set, the client first creates an individual cardholder with `Idempotency-Key: cardholder:{purchase_id}`.
 

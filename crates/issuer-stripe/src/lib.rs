@@ -3,7 +3,7 @@
 //! Card creates send `Idempotency-Key: card:{purchase_id}`, one all-time spending
 //! limit equal to the requested cents, and `metadata[merchant_lock]` set to the
 //! merchant slug. Stripe's public API has no slug-shaped merchant control; the
-//! reading is recorded in `docs/QUESTIONS.md` (C1-Q1).
+//! reading is recorded here.
 //!
 //! No Stripe key is required to build this crate. `verify_stripe_issuer` checks
 //! request construction and webhook signatures against a local mock.

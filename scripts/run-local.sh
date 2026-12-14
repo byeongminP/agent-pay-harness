@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Bring up the full stack for a human: postgres (docker), store, gateway,
 # runner, intent (host binaries, simulated issuer, scripted agent), web on :3000.
-# Usage: infra/run-local.sh up | down
+# Usage: scripts/run-local.sh up | down
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -73,7 +73,7 @@ up() {
   INTENT_GRPC_ADDR=127.0.0.1:50051 RUNNER_GRPC_ADDR=127.0.0.1:50053 \
     npm run start --prefix web >"$LOGS/web.log" 2>&1 &
   echo $! >>"$PIDS"
-  echo "stack up: http://localhost:3000  (logs: $LOGS, stop: infra/run-local.sh down)"
+  echo "stack up: http://localhost:3000  (logs: $LOGS, stop: scripts/run-local.sh down)"
 }
 
 case "${1:-up}" in up) up ;; down) down ;; *) echo "usage: $0 up|down" >&2; exit 2 ;; esac

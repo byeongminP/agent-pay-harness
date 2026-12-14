@@ -2,7 +2,7 @@
 
 Wave 0 is frozen. The owner asked this run to finish without a human checkpoint, so these contracts are frozen as of this commit. A later change to `proto/`, `migrations/`, `crates/core-types`, `crates/faults`, `crates/rpc`, `crates/telemetry`, `deploy/otel-collector.yaml`, or `docker-compose.yml` is a PR labelled `contract-change` and waits for a person.
 
-`docs/spec.md` is the source of truth. This file records the shapes C0 had to fix. Points the spec left open are in `docs/QUESTIONS.md` with the reading that was frozen.
+This file records the shapes C0 had to fix; points the design left open are listed here with the reading that was frozen.
 
 ## Processes
 

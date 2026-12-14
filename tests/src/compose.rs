@@ -66,7 +66,7 @@ impl Compose {
                     "-f",
                     "docker-compose.yml",
                     "-f",
-                    "infra/compose.test.yml",
+                    "deploy/compose.test.yml",
                     "-p",
                     PROJECT,
                     "stop",
@@ -257,7 +257,7 @@ impl Compose {
             "-f",
             "docker-compose.yml",
             "-f",
-            "infra/compose.test.yml",
+            "deploy/compose.test.yml",
             "-p",
             PROJECT,
         ]);
@@ -351,5 +351,5 @@ where
 }
 
 pub fn root_has_compose(root: &Path) -> bool {
-    root.join("docker-compose.yml").is_file() && root.join("infra/compose.test.yml").is_file()
+    root.join("docker-compose.yml").is_file() && root.join("deploy/compose.test.yml").is_file()
 }
