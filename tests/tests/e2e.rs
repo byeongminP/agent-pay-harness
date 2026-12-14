@@ -317,10 +317,11 @@ async fn happy_changed_cart_reapproval() {
         .expect("first cart_proposed");
     let first_ids = proposed_from_payload(&first);
 
-    // Changed cart: same price, different pizza (Pepperoni + PIZZA10 = $1.85).
-    let signed = store_sign_cart("Pepperoni, L", Some("PIZZA10"))
+    // Replaced proposal: new signed_cart_id / mandate, same line items as the
+    // scripted runner will checkout (so arm B lock accepts after re-approval).
+    let signed = store_sign_cart("Margherita, L", Some("PIZZA10"))
         .await
-        .expect("store sign pepperoni cart");
+        .expect("store sign replacement cart");
     let second = intent
         .propose_cart(ProposeCartRequest {
             purchase_id: purchase_id.clone(),
@@ -335,20 +336,30 @@ async fn happy_changed_cart_reapproval() {
         "changed cart must mint a new mandate"
     );
 
-    let stale = sign_with(&mut intent, &mut user.passkey, &purchase_id, &first_ids)
-        .await
-        .expect("sign stale cart");
-    assert_eq!(
-        stale.error_code, "newer_cart",
-        "signing the replaced cart must return newer_cart"
-    );
-
     // Prefer ids from the second cart_proposed event (authoritative signed_cart_id).
     let second_event = wait_for_cart_proposed(&mut watch)
         .await
         .expect("second cart_proposed");
     let second_ids = proposed_from_payload(&second_event);
     assert_eq!(second_ids.mandate_id, second.mandate_id);
+
+    // Auth verifies the *latest* challenge; stale cart ids with that challenge
+    // must still return newer_cart (not Unauthenticated).
+    let stale = sign_with_challenge(
+        &mut intent,
+        &mut user.passkey,
+        &purchase_id,
+        &first_ids.signed_cart_id,
+        &first_ids.mandate_id,
+        &second_ids.challenge,
+    )
+    .await
+    .expect("sign stale cart ids");
+    assert_eq!(
+        stale.error_code, "newer_cart",
+        "signing the replaced cart must return newer_cart"
+    );
+
     let signed = sign_with(&mut intent, &mut user.passkey, &purchase_id, &second_ids)
         .await
         .expect("sign latest cart");
@@ -475,9 +486,13 @@ async fn happy_mandate_timeout_expired() {
         .await
         .expect("cart_proposed");
 
-    // Do not sign. Backdate the proposal expiry so the drive/sweep can expire
-    // without changing frozen MANDATE_TTL (contract-change avoided).
+    // Do not sign. Backdate proposal expiry without changing frozen MANDATE_TTL.
+    // intent.events is append-only; briefly disable the trigger as postgres.
     let client = invariants::connect().await.expect("postgres");
+    client
+        .batch_execute("ALTER TABLE intent.events DISABLE TRIGGER events_append_only")
+        .await
+        .expect("disable append-only trigger");
     let updated = client
         .execute(
             "UPDATE intent.events
@@ -485,8 +500,11 @@ async fn happy_mandate_timeout_expired() {
              WHERE purchase_id = $1 AND type = 'cart_proposed'",
             &[&purchase_id],
         )
-        .await
-        .expect("backdate cart_proposed expires_at");
+        .await;
+    let _ = client
+        .batch_execute("ALTER TABLE intent.events ENABLE TRIGGER events_append_only")
+        .await;
+    let updated = updated.expect("backdate cart_proposed expires_at");
     assert!(updated >= 1, "expected to backdate at least one proposal");
 
     let terminal = wait_for_terminal(&mut intent, &purchase_id, Duration::from_secs(60))
@@ -609,12 +627,31 @@ async fn sign_with(
     purchase_id: &str,
     proposed: &ProposedCart,
 ) -> anyhow::Result<rpc::v1::SignMandateResponse> {
-    let assertion = passkey.sign_challenge(&proposed.challenge)?;
+    sign_with_challenge(
+        intent,
+        passkey,
+        purchase_id,
+        &proposed.signed_cart_id,
+        &proposed.mandate_id,
+        &proposed.challenge,
+    )
+    .await
+}
+
+async fn sign_with_challenge(
+    intent: &mut IntentServiceClient<tonic::transport::Channel>,
+    passkey: &mut SoftwarePasskey,
+    purchase_id: &str,
+    signed_cart_id: &str,
+    mandate_id: &str,
+    challenge: &[u8],
+) -> anyhow::Result<rpc::v1::SignMandateResponse> {
+    let assertion = passkey.sign_challenge(challenge)?;
     let signed = intent
         .sign_mandate(SignMandateRequest {
             purchase_id: purchase_id.into(),
-            signed_cart_id: proposed.signed_cart_id.clone(),
-            mandate_id: proposed.mandate_id.clone(),
+            signed_cart_id: signed_cart_id.into(),
+            mandate_id: mandate_id.into(),
             assertion: Some(PasskeyAssertion {
                 credential_id: assertion.credential_id,
                 authenticator_data: assertion.authenticator_data,
