@@ -1,0 +1,8 @@
+{
+  "seed": 1,
+  "runs": 100,
+  "agent": "scripted",
+  "issuer": "sim",
+  "status": "pending_run",
+  "note": "Replaced when infra/run-baseline.sh finishes against a live stack."
+}

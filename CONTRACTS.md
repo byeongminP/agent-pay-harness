@@ -26,6 +26,16 @@ The browser never calls gRPC. Next.js will consume the intent `WatchPurchase` st
 
 Services: `IntentService`, `RunnerService`, `StoreService`, `GatewayService`. Each stub also serves the standard gRPC health service.
 
+W3 (contract-change) added, without renumbering existing fields:
+
+| Service | RPC / field | Purpose |
+|---|---|---|
+| Intent | `ListPurchases` | Session purchase list for the web UI |
+| Intent | `ApproveSimulated` | Complete `awaiting_signature` for `simulated=true` load purchases without WebAuthn |
+| Intent | `EnsureSimUser` | Insert the load runner user if missing |
+| Intent | `CreatePurchase.defer_runner` | Load owns the purchase loop; skip `StartPurchase` |
+| Runner | `GetLoadRun` / `ListLoadRuns` | Read `runner.load_runs` for the load screen |
+
 `ARM_UNSPECIFIED` and `PURCHASE_STATE_UNSPECIFIED` are invalid. Real servers reject them. Stubs are stateless and return the canned Tony's purchase.
 
 Checkout is HTTP, not gRPC. `LockCart` is the store gRPC. The checkout JSON has `checkout_key`, `purchase_id`, `items`, `tax_cents`, `promo`, `total_cents`, `currency`. It has no `arm` and no `signed_cart_id`. Extra fields are ignored and must not be trusted.

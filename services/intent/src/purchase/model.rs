@@ -56,12 +56,24 @@ pub struct CreatePurchase {
     pub arm: Arm,
     pub prompt: String,
     pub simulated: bool,
+    /// Load runner owns the purchase loop; do not call StartPurchase.
+    pub defer_runner: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreateResult {
     pub purchase: PurchaseRecord,
     pub idempotent_replay: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct PurchaseSummaryRow {
+    pub purchase: PurchaseRecord,
+    pub title: String,
+    pub amount_label: String,
+    pub status_label: String,
+    pub tone: String,
+    pub payload_json: String,
 }
 
 #[derive(Debug, Clone)]

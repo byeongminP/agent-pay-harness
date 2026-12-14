@@ -24,8 +24,9 @@ use rpc::v1::runner_service_client::RunnerServiceClient;
 use rpc::v1::store_service_client::StoreServiceClient;
 use rpc::v1::{
     BeginRegistrationRequest, CreatePurchaseRequest, FinishRegistrationRequest,
-    GetAuthorizationRequest, GetPurchaseRequest, ListAuthorizationsRequest, PasskeyAssertion,
-    ProposeCartRequest, SignMandateRequest, SignedCart, WatchPurchaseRequest,
+    GetAuthorizationRequest, GetLoadRunRequest, GetPurchaseRequest, ListAuthorizationsRequest,
+    ListPurchasesRequest, PasskeyAssertion, ProposeCartRequest, SignMandateRequest, SignedCart,
+    StartLoadRunRequest, WatchPurchaseRequest,
 };
 use serde_json::Value;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -423,6 +424,86 @@ async fn happy_retry_after_decline() {
 
     let client = invariants::connect().await.expect("postgres");
     let bumped: i64 = client
+#[tokio::test]
+async fn w3_list_purchases_and_load_run_rpcs() {
+    let _lock = compose_lock();
+    let mut compose = Compose::new(Compose::repo_root());
+    compose.up().expect("test profile up");
+    let _guard = Restore::arm(&mut compose);
+
+    let mut intent = IntentServiceClient::connect("http://127.0.0.1:50051")
+        .await
+        .expect("intent");
+    let begin = intent
+        .begin_registration(BeginRegistrationRequest {
+            display_name: "W3 Load".into(),
+        })
+        .await
+        .expect("begin registration")
+        .into_inner();
+    let listed = intent
+        .list_purchases(ListPurchasesRequest {
+            user_id: begin.user_id.clone(),
+            limit: 10,
+        })
+        .await
+        .expect("list purchases")
+        .into_inner();
+    assert!(listed.purchases.is_empty() || listed.purchases.iter().all(|row| {
+        row.purchase
+            .as_ref()
+            .map(|p| p.user_id == begin.user_id)
+            .unwrap_or(false)
+    }));
+
+    let mut runner = RunnerServiceClient::connect("http://127.0.0.1:50053")
+        .await
+        .expect("runner");
+    let run_id = core_types::RunId::generate().to_string();
+    let started = runner
+        .start_load_run(StartLoadRunRequest {
+            run_id: run_id.clone(),
+            seed: 1,
+            agent: "scripted".into(),
+            issuer: "sim".into(),
+            runs: 2,
+        })
+        .await
+        .expect("start load run")
+        .into_inner();
+    assert!(started.accepted);
+    assert_eq!(started.run_id, run_id);
+
+    wait_until(Duration::from_secs(180), || {
+        let run_id = run_id.clone();
+        async move {
+            let mut runner = match RunnerServiceClient::connect("http://127.0.0.1:50053").await {
+                Ok(c) => c,
+                Err(_) => return false,
+            };
+            match runner.get_load_run(GetLoadRunRequest { run_id }).await {
+                Ok(res) => res.into_inner().finished,
+                Err(_) => false,
+            }
+        }
+    })
+    .await
+    .expect("load run finished");
+
+    let finished = runner
+        .get_load_run(GetLoadRunRequest {
+            run_id: run_id.clone(),
+        })
+        .await
+        .expect("get load run")
+        .into_inner();
+    assert!(finished.finished);
+    assert_eq!(finished.runs, 2);
+    assert_eq!(finished.seed, 1);
+    assert_eq!(finished.agent, "scripted");
+    assert_eq!(finished.issuer, "sim");
+}
+
         .query_one(
             "SELECT count(*)::bigint FROM intent.events
              WHERE purchase_id = $1 AND type = 'attempt_bumped'",

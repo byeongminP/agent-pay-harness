@@ -6,6 +6,7 @@ use core_types::{
     UserId,
 };
 use deadpool_postgres::GenericClient;
+use serde_json::Value;
 use std::time::SystemTime;
 use tokio_postgres::Row;
 
@@ -568,6 +569,92 @@ pub(crate) async fn signing_deadline(
     let ts: SystemTime = row.try_get(0)?;
     let dt = DateTime::<Utc>::from(ts);
     DateTime::from_timestamp(dt.timestamp(), 0).ok_or(PurchaseError::Reason(ReasonCode::Internal))
+}
+
+pub(crate) async fn list_purchases_for_user(
+    client: &impl GenericClient,
+    user_id: &str,
+    limit: i64,
+) -> Result<Vec<super::model::PurchaseSummaryRow>, PurchaseError> {
+    let rows = client
+        .query(
+            "SELECT p.purchase_id, p.user_id, p.request_id, p.arm, p.state, p.attempt_no,
+                    p.simulated, p.agent_cart_total_cents,
+                    (
+                      SELECT e.payload::text
+                      FROM intent.events e
+                      WHERE e.purchase_id = p.purchase_id
+                      ORDER BY e.seq DESC
+                      LIMIT 1
+                    ) AS payload_json
+             FROM intent.purchases p
+             WHERE p.user_id = $1
+               AND p.simulated = false
+             ORDER BY p.created_at DESC
+             LIMIT $2",
+            &[&user_id, &limit],
+        )
+        .await?;
+    rows.iter()
+        .map(|row| {
+            let purchase = map_purchase(row)?;
+            let payload_json: Option<String> = row.try_get("payload_json")?;
+            let payload_json = payload_json.unwrap_or_else(|| "{}".into());
+            let (title, amount_label, status_label, tone) =
+                summarize_purchase(&purchase, &payload_json);
+            Ok(super::model::PurchaseSummaryRow {
+                purchase: purchase.record(),
+                title,
+                amount_label,
+                status_label,
+                tone,
+                payload_json,
+            })
+        })
+        .collect()
+}
+
+fn summarize_purchase(row: &PurchaseRow, payload_json: &str) -> (String, String, String, String) {
+    let ui = serde_json::from_str::<Value>(payload_json)
+        .ok()
+        .and_then(|v| v.get("ui").cloned());
+    let title = ui
+        .as_ref()
+        .and_then(|u| u.get("title"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("Purchase")
+        .to_string();
+    let amount_label = ui
+        .as_ref()
+        .and_then(|u| u.get("total_cents").or_else(|| u.get("charged_cents")))
+        .and_then(|v| v.as_i64())
+        .map(|cents| format!("${}.{:02}", cents / 100, (cents % 100).abs()))
+        .or_else(|| {
+            ui.as_ref()
+                .and_then(|u| u.get("amount"))
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "—".into());
+    let (status_label, tone) = match row.state {
+        PurchaseState::AwaitingSignature => ("Awaiting approval".into(), "a".into()),
+        PurchaseState::Confirmed => ("Confirmed".into(), "g".into()),
+        PurchaseState::BadBuy => ("Bad buy".into(), "r".into()),
+        PurchaseState::Expired => ("Expired".into(), "gray".into()),
+        PurchaseState::Retrying => ("Retrying".into(), "a".into()),
+        PurchaseState::CheckingOut | PurchaseState::CardIssued | PurchaseState::IssuingCard => {
+            ("Checking out…".into(), "a".into())
+        }
+        PurchaseState::AgentFailed => ("Failed".into(), "a".into()),
+        _ => (row.state.as_str().to_string(), "a".into()),
+    };
+    let status_label = ui
+        .as_ref()
+        .and_then(|u| u.get("reason"))
+        .and_then(|v| v.as_str())
+        .map(|reason| format!("Blocked · {reason}"))
+        .unwrap_or(status_label);
+    (title, amount_label, status_label, tone)
 }
 
 pub(crate) async fn list_candidates(

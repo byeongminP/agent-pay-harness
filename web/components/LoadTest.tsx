@@ -24,7 +24,11 @@ export function LoadTest({
   onFailure: (index: number) => void;
 }) {
   const running = load.phase === "running";
-  const logs = logScenario ? failuresFor(logScenario) : [];
+  const logs = logScenario
+    ? load.live && load.failuresByScenario
+      ? (load.failuresByScenario[logScenario] ?? []).slice(0, 5)
+      : failuresFor(logScenario).slice(0, 5)
+    : [];
   return (
     <>
       <div className="col">
@@ -83,7 +87,12 @@ export function LoadTest({
       {logScenario ? (
         <div className="rp">
           {logs.map((log, index) => (
-            <FailureCard key={log.time} log={log} open={openFailure === index} onToggle={() => onFailure(index)} />
+            <FailureCard
+              key={`${log.time}-${log.run}-${index}`}
+              log={log}
+              open={openFailure === index}
+              onToggle={() => onFailure(index)}
+            />
           ))}
         </div>
       ) : null}
@@ -106,6 +115,7 @@ function Hero({ label, icon, value, meta }: { label: string; icon: ReactNode; va
 }
 
 function FailureCard({ log, open, onToggle }: { log: FailureLog; open: boolean; onToggle: () => void }) {
+  const irreversible = log.irreversible ?? Boolean(log.approved);
   const row = (
     <>
       <span className="chip">{log.time}</span>
@@ -134,7 +144,7 @@ function FailureCard({ log, open, onToggle }: { log: FailureLog; open: boolean; 
         <div className="bub">Your cart</div>
         <LogCart />
         <div className="bub">{log.explanation}</div>
-        {log.approved ? (
+        {irreversible && log.approved ? (
           <div className="card red">
             <div className="t">
               <span>Approved · {log.approved}</span>
@@ -142,8 +152,8 @@ function FailureCard({ log, open, onToggle }: { log: FailureLog; open: boolean; 
             </div>
           </div>
         ) : (
-          <div className="card amb">
-            <div className="t">{log.blocked}</div>
+          <div className={irreversible ? "card red" : "card amb"}>
+            <div className="t">{log.blocked || log.summary}</div>
           </div>
         )}
       </div>

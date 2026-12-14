@@ -30,9 +30,13 @@ const proto = grpc.loadPackageDefinition(definition) as unknown as {
 };
 
 type IntentClient = {
-  createPurchase: Unary<{ requestId: string; arm: string; userId: string; prompt: string; simulated: boolean }, RawCreate>;
+  createPurchase: Unary<
+    { requestId: string; arm: string; userId: string; prompt: string; simulated: boolean; deferRunner?: boolean },
+    RawCreate
+  >;
   signMandate: Unary<RawSignRequest, RawSign>;
   getPurchase: Unary<{ purchaseId: string }, RawPurchase>;
+  listPurchases: Unary<{ userId: string; limit: number }, RawListPurchases>;
   watchPurchase: (request: { purchaseId: string; afterSeq: string }) => GrpcStream;
   beginRegistration: Unary<{ displayName: string }, { userId: string; ceremonyJson: string }>;
   finishRegistration: Unary<{ userId: string; credentialJson: string }, { userId: string; credentialId: string }>;
@@ -43,6 +47,8 @@ type RunnerClient = {
     { runId: string; seed: string; agent: string; issuer: string; runs: number },
     { runId: string; accepted: boolean }
   >;
+  getLoadRun: Unary<{ runId: string }, RawLoadRun>;
+  listLoadRuns: Unary<{ limit: number }, { runs?: RawLoadRun[] }>;
 };
 
 type Unary<Req, Res> = (
@@ -90,6 +96,50 @@ type RawEvent = {
   payloadJson?: string;
   at?: string;
   state?: string | number;
+};
+
+type RawPurchaseSummary = {
+  purchase?: RawPurchase;
+  title?: string;
+  amountLabel?: string;
+  statusLabel?: string;
+  tone?: string;
+  payloadJson?: string;
+};
+
+type RawListPurchases = { purchases?: RawPurchaseSummary[] };
+
+type RawLoadFailure = {
+  purchaseId?: string;
+  scenario?: string;
+  arm?: string;
+  time?: string;
+  summary?: string;
+  explanation?: string;
+  approved?: string;
+  blocked?: string;
+  runIndex?: number | string;
+  irreversible?: boolean;
+  prompt?: string;
+};
+
+type RawLoadRun = {
+  runId?: string;
+  seed?: string | number;
+  agent?: string;
+  issuer?: string;
+  runs?: number | string;
+  scenarioMixJson?: string;
+  armABadThrough?: string | number;
+  armAFalseBlocks?: string | number;
+  armBBadThrough?: string | number;
+  armBFalseBlocks?: string | number;
+  perScenarioJson?: string;
+  lastFailures?: RawLoadFailure[];
+  startedAt?: string;
+  finishedAt?: string;
+  finished?: boolean;
+  faultProfile?: string;
 };
 
 const STATE_BY_NAME: Record<string, string> = {
@@ -279,6 +329,7 @@ export async function startLoadRun(input: {
   runId: string;
   seed: string;
   runs: number;
+  agent?: "scripted" | "llm";
 }): Promise<{ runId: string; accepted: boolean }> {
   const { client, address } = await runner();
   return unary(
@@ -286,12 +337,102 @@ export async function startLoadRun(input: {
     {
       runId: input.runId,
       seed: input.seed,
-      agent: "scripted",
+      agent: input.agent === "llm" ? "llm" : "scripted",
       issuer: "sim",
       runs: input.runs,
     },
     address,
   );
+}
+
+export type ListedPurchase = {
+  purchaseId: string;
+  title: string;
+  amountLabel: string;
+  statusLabel: string;
+  tone: string;
+};
+
+export async function listPurchases(userId: string, limit = 40): Promise<ListedPurchase[]> {
+  const { client, address } = await intent();
+  const res = await unary(client.listPurchases.bind(client), { userId, limit }, address);
+  return (res.purchases ?? []).map((row) => ({
+    purchaseId: row.purchase?.purchaseId ?? "",
+    title: row.title || "Purchase",
+    amountLabel: row.amountLabel || "—",
+    statusLabel: row.statusLabel || "",
+    tone: row.tone || "a",
+  }));
+}
+
+export type LoadRunView = {
+  runId: string;
+  seed: number;
+  runs: number;
+  finished: boolean;
+  armABadThrough: number;
+  armAFalseBlocks: number;
+  armBBadThrough: number;
+  armBFalseBlocks: number;
+  perScenarioJson: string;
+  lastFailures: Array<{
+    purchaseId: string;
+    scenario: string;
+    arm: string;
+    time: string;
+    summary: string;
+    explanation: string;
+    approved: string;
+    blocked: string;
+    runIndex: number;
+    irreversible: boolean;
+    prompt: string;
+  }>;
+};
+
+function num(value: string | number | undefined): number {
+  if (typeof value === "number") return value;
+  if (typeof value === "string" && value !== "") return Number(value);
+  return 0;
+}
+
+function mapLoadRun(raw: RawLoadRun): LoadRunView {
+  return {
+    runId: raw.runId ?? "",
+    seed: num(raw.seed),
+    runs: num(raw.runs),
+    finished: Boolean(raw.finished),
+    armABadThrough: num(raw.armABadThrough),
+    armAFalseBlocks: num(raw.armAFalseBlocks),
+    armBBadThrough: num(raw.armBBadThrough),
+    armBFalseBlocks: num(raw.armBFalseBlocks),
+    perScenarioJson: raw.perScenarioJson ?? "[]",
+    lastFailures: (raw.lastFailures ?? []).map((f) => ({
+      purchaseId: f.purchaseId ?? "",
+      scenario: f.scenario ?? "",
+      arm: f.arm ?? "",
+      time: f.time ?? "",
+      summary: f.summary ?? "",
+      explanation: f.explanation ?? "",
+      approved: f.approved ?? "",
+      blocked: f.blocked ?? "",
+      runIndex: num(f.runIndex),
+      irreversible: Boolean(f.irreversible),
+      prompt: f.prompt || "Large Margherita, Tony's, PIZZA10",
+    })),
+  };
+}
+
+export async function getLoadRun(runId: string): Promise<LoadRunView> {
+  const { client, address } = await runner();
+  const res = await unary(client.getLoadRun.bind(client), { runId }, address);
+  return mapLoadRun(res);
+}
+
+export async function listLoadRuns(limit = 5): Promise<LoadRunView[]> {
+  const { client, address } = await runner();
+  const res = await unary(client.listLoadRuns.bind(client), { limit }, address);
+  return (res.runs ?? []).map(mapLoadRun);
 }
 
 function parsePayload(json: string | undefined): { ui?: UiPayload } {
