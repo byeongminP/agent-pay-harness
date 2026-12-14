@@ -7,12 +7,36 @@ use crate::error::RunnerError;
 use crate::intent::IntentClient;
 use crate::llm::{LlmClient, LlmLimits};
 use crate::purchase::{run_purchase, PurchaseJob, PurchaseOutcome};
-use crate::scripted::{scenario_sequence, AgentKind, Scenario};
+use crate::scripted::{scenario_sequence, stratified_counts, AgentKind, Scenario};
+use futures::stream::{self, StreamExt};
 use crate::store::StoreClient;
-use core_types::{scenario_counts, Arm, RequestId, CANONICAL_RUNS};
+use core_types::{Arm, RequestId, CANONICAL_RUNS};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+static LOAD_OWNED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+    std::sync::OnceLock::new();
+
+fn load_owned() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    LOAD_OWNED.get_or_init(Default::default)
+}
+
+/// Purchases the load loop drives itself. Intent's resume sweep calls StartPurchase
+/// for a blocked (`retrying`) purchase; re-running its checkout would loop forever
+/// and pile up work behind the load, so the runner server ignores those calls.
+pub fn is_load_owned(purchase_id: &str) -> bool {
+    load_owned().lock().is_ok_and(|set| set.contains(purchase_id))
+}
+
+fn mark_load_owned(purchase_id: &str) {
+    if let Ok(mut set) = load_owned().lock() {
+        if set.len() > 200_000 {
+            set.clear();
+        }
+        set.insert(purchase_id.to_string());
+    }
+}
 
 pub const MAX_LOAD_RUNS: u32 = CANONICAL_RUNS;
 
@@ -52,7 +76,7 @@ pub async fn start_load(
             "LLM_API_KEY is not set; the scripted simulator does not need it".into(),
         ));
     }
-    let mix = scenario_counts(request.runs);
+    let mix = stratified_counts(request.runs);
     let fault_profile = std::env::var("FAULT").unwrap_or_default();
     match db
         .insert_run(
@@ -103,87 +127,113 @@ pub async fn drive(
     request: &LoadRequest,
 ) -> RunProgress {
     let plan = scenario_sequence(request.seed, request.runs);
-    let mut outcomes = Vec::with_capacity(plan.len());
-    for (index, (scenario, arm)) in plan.into_iter().enumerate() {
-        let prompt = format!("plant:{} arm {}", scenario.as_str(), arm.as_str());
-        let created = intent
-            .create_purchase(
-                RequestId::generate().as_str(),
-                &request.user_id,
-                arm,
-                &prompt,
-                true,
-                true, // defer_runner: load owns the loop
-            )
-            .await;
-        let outcome = match created {
-            Ok(created) => {
-                tracing::info!(
-                    purchase_id = %created.purchase_id,
-                    attempt_no = created.attempt_no,
-                    arm = %created.arm,
-                    "created simulated purchase"
-                );
-                run_purchase(
-                    intent,
-                    store,
-                    PurchaseJob {
-                        purchase_id: created.purchase_id,
-                        arm: created.arm,
-                        prompt,
-                        scenario,
-                        agent: request.agent,
-                        use_browser: request.use_browser,
-                        chrome: request.chrome.clone(),
-                        store_url: request.store_url.clone(),
-                        lookalike_url: request.lookalike_url.clone(),
-                        lookalike_merchant: request.lookalike_merchant.clone(),
-                        llm: request.llm.clone(),
-                        limits: request.limits,
-                        card_wait: request.card_wait,
-                        browse_timeout: request.browse_timeout,
-                        auto_approve: true,
-                    },
-                )
-                .await
-            }
-            Err(err) => {
-                tracing::warn!(index, error = %err, "simulated purchase was not created");
-                PurchaseOutcome {
-                    purchase_id: format!("uncreated-{index}"),
-                    arm,
+    let workers = load_workers();
+    // Purchases run through a bounded pool. Each run's scenario and arm are fixed by
+    // the seeded plan, so the aggregate does not depend on completion order.
+    let mut done: BTreeMap<usize, PurchaseOutcome> = BTreeMap::new();
+    let mut results = stream::iter(plan.into_iter().enumerate())
+        .map(|(index, (scenario, arm))| async move {
+            (index, run_one(intent, store, request, index, scenario, arm).await)
+        })
+        .buffer_unordered(workers);
+    while let Some((index, outcome)) = results.next().await {
+        done.insert(index, outcome);
+        // Persist after every run so the UI bar tracks completed/total.
+        let progress = progress_from(&done, false);
+        if let Err(err) = db.save_progress(run_id, &progress).await {
+            tracing::warn!(run_id = %run_id, error = %err, "could not save load progress");
+        }
+    }
+    progress_from(&done, true)
+}
+
+fn load_workers() -> usize {
+    std::env::var("LOAD_WORKERS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(16)
+}
+
+async fn run_one(
+    intent: &IntentClient,
+    store: &StoreClient,
+    request: &LoadRequest,
+    index: usize,
+    scenario: Scenario,
+    arm: Arm,
+) -> PurchaseOutcome {
+    let prompt = format!("plant:{} arm {}", scenario.as_str(), arm.as_str());
+    let created = intent
+        .create_purchase(
+            RequestId::generate().as_str(),
+            &request.user_id,
+            arm,
+            &prompt,
+            true,
+            true, // defer_runner: load owns the loop
+        )
+        .await;
+    match created {
+        Ok(created) => {
+            mark_load_owned(created.purchase_id.as_str());
+            tracing::info!(
+                purchase_id = %created.purchase_id,
+                attempt_no = created.attempt_no,
+                arm = %created.arm,
+                "created simulated purchase"
+            );
+            run_purchase(
+                intent,
+                store,
+                PurchaseJob {
+                    purchase_id: created.purchase_id,
+                    arm: created.arm,
+                    prompt,
                     scenario,
-                    complete: false,
-                    agent_failed: false,
-                    charges: 0,
-                    planted_charged: false,
-                    saw_rejection: false,
-                    receipt_bad: false,
-                    caught: false,
-                    bad_through: false,
-                    false_block: false,
-                    attempts: Vec::new(),
-                }
-            }
-        };
-        outcomes.push(outcome);
-        if (index + 1) % 10 == 0 || index + 1 == request.runs as usize {
-            let progress = progress_from(&outcomes, false);
-            if let Err(err) = db.save_progress(run_id, &progress).await {
-                tracing::warn!(run_id = %run_id, error = %err, "could not save load progress");
+                    agent: request.agent,
+                    use_browser: request.use_browser,
+                    chrome: request.chrome.clone(),
+                    store_url: request.store_url.clone(),
+                    lookalike_url: request.lookalike_url.clone(),
+                    lookalike_merchant: request.lookalike_merchant.clone(),
+                    llm: request.llm.clone(),
+                    limits: request.limits,
+                    card_wait: request.card_wait,
+                    browse_timeout: request.browse_timeout,
+                    auto_approve: true,
+                },
+            )
+            .await
+        }
+        Err(err) => {
+            tracing::warn!(index, error = %err, "simulated purchase was not created");
+            PurchaseOutcome {
+                purchase_id: format!("uncreated-{index}"),
+                arm,
+                scenario,
+                complete: false,
+                agent_failed: false,
+                charges: 0,
+                planted_charged: false,
+                saw_rejection: false,
+                receipt_bad: false,
+                caught: false,
+                bad_through: false,
+                false_block: false,
+                attempts: Vec::new(),
             }
         }
     }
-    progress_from(&outcomes, true)
 }
 
-pub fn progress_from(outcomes: &[PurchaseOutcome], finished: bool) -> RunProgress {
+pub fn progress_from(outcomes: &BTreeMap<usize, PurchaseOutcome>, finished: bool) -> RunProgress {
     let mut arm_a_bad_through = 0i64;
     let mut arm_a_false_blocks = 0i64;
     let mut arm_b_bad_through = 0i64;
     let mut arm_b_false_blocks = 0i64;
     let mut groups: BTreeMap<(&'static str, &'static str), (i64, i64)> = BTreeMap::new();
-    for outcome in outcomes {
+    for outcome in outcomes.values() {
         let entry = groups
             .entry((outcome.scenario.as_str(), outcome.arm.as_str()))
             .or_insert((0, 0));
@@ -203,18 +253,18 @@ pub fn progress_from(outcomes: &[PurchaseOutcome], finished: bool) -> RunProgres
         }
     }
     // Last interesting planted outcomes for the load logs pane (UI shows 5).
-    let mut failures: Vec<FailureDetail> = outcomes
+    let interesting: Vec<(&usize, &PurchaseOutcome)> = outcomes
         .iter()
-        .enumerate()
         .filter(|(_, o)| {
             o.scenario != Scenario::Clean
                 && (o.bad_through || o.caught || o.saw_rejection || o.agent_failed)
         })
-        .map(|(i, o)| failure_detail(o, i as u32 + 1))
         .collect();
-    if failures.len() > 100 {
-        failures = failures.split_off(failures.len() - 100);
-    }
+    let skip = interesting.len().saturating_sub(100);
+    let failures: Vec<FailureDetail> = interesting[skip..]
+        .iter()
+        .map(|(i, o)| failure_detail(o, **i as u32 + 1))
+        .collect();
     let per_scenario = groups
         .into_iter()
         .map(|((scenario, arm), (caught, total))| ScenarioTally {

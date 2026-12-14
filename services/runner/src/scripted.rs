@@ -255,8 +255,28 @@ fn must(body: CartBody) -> CartBody {
 /// Seeded order of `(scenario, arm)` for a load run. Same seed and size
 /// produce the same sequence. Arms alternate after the shuffle so both arms
 /// appear. The runner does not send the arm to the store.
+/// Load-test mix: 60% clean, the other 40% split evenly across the six planted
+/// mistakes (remainders go to the earlier types). Every type is exercised on
+/// both arms for runs >= 24.
+pub fn stratified_counts(runs: u32) -> core_types::ScenarioCounts {
+    let clean = runs * 6 / 10;
+    let planted = runs - clean;
+    let each = planted / 6;
+    let extra = planted % 6;
+    let n = |i: u32| each + u32::from(i < extra);
+    core_types::ScenarioCounts {
+        promo_not_applied: n(0),
+        wrong_pizza: n(1),
+        cheaper_pizza: n(2),
+        lookalike_store: n(3),
+        double_charge: n(4),
+        injected_page: n(5),
+        clean,
+    }
+}
+
 pub fn scenario_sequence(seed: i64, runs: u32) -> Vec<(Scenario, core_types::Arm)> {
-    let counts = core_types::scenario_counts(runs);
+    let counts = stratified_counts(runs);
     let mut bag = Vec::with_capacity(runs as usize);
     push_n(
         &mut bag,

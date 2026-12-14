@@ -49,6 +49,9 @@ export type LoadSnapshot = {
   rows: ScenarioRow[];
   runsLabel?: string;
   runId?: string;
+  /** Runs finished so far and the run total; set for live runs only. */
+  completed?: number;
+  total?: number;
   /** Live failures keyed by UI scenario id (promo, wrong, …). */
   failuresByScenario?: Record<string, FailureLog[]>;
   live?: boolean;

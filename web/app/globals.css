@@ -365,8 +365,11 @@ button:focus-visible, .input input:focus-visible { outline: calc(2 * var(--u)) s
 }
 .run.off { background: rgba(28, 28, 30, 0.35); cursor: default; }
 .done { font-size: calc(12.5 * var(--u)); color: #6b7280; }
-.prog { margin-top: calc(18 * var(--u)); height: calc(4 * var(--u)); border-radius: calc(2 * var(--u)); background: rgba(0, 0, 0, 0.07); overflow: hidden; }
-.prog i { display: block; height: 100%; width: 62%; background: #1c1c1e; border-radius: calc(2 * var(--u)); opacity: 0.8; }
+.prog { flex: 1; height: calc(4 * var(--u)); border-radius: calc(2 * var(--u)); background: rgba(0, 0, 0, 0.07); overflow: hidden; }
+.prog i { display: block; height: 100%; width: 0; background: #1c1c1e; border-radius: calc(2 * var(--u)); opacity: 0.8; transition: width 0.3s ease-out; }
+.progrow { display: flex; align-items: center; gap: calc(12 * var(--u)); margin-top: calc(18 * var(--u)); }
+.pcount { font-size: calc(12.5 * var(--u)); color: #6b7280; font-variant-numeric: tabular-nums; min-width: calc(64 * var(--u)); text-align: right; }
+@media (prefers-reduced-motion: reduce) { .prog i { transition: none; } }
 .sec { margin-top: calc(26 * var(--u)); }
 .hero { display: flex; gap: calc(14 * var(--u)); }
 .hc { flex: 1; background: rgba(255, 255, 255, 0.45); border-radius: calc(20 * var(--u)); padding: calc(18 * var(--u)) calc(20 * var(--u)) calc(16 * var(--u)); }

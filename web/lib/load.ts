@@ -59,6 +59,8 @@ export function snapshotFromLoadRun(run: LoadRunView): LoadSnapshot {
     rows,
     runsLabel: run.finished ? `${formatRuns(run.runs)} runs` : undefined,
     runId: run.runId,
+    completed: run.finished ? run.runs : Math.min(run.runs, tallies.reduce((n, t) => n + t.total, 0)),
+    total: run.runs,
     failuresByScenario,
     live: true,
   };
@@ -84,6 +86,21 @@ function formatCaught(row: Tally | undefined): string {
   return `${formatRuns(row.caught)} / ${formatRuns(row.total)}`;
 }
 
+/** Initial state before any run exists: no numbers, just the run size. */
+export function emptyLoadSnapshot(): LoadSnapshot {
+  return {
+    phase: "idle",
+    unprotectedBad: "—",
+    protectedBad: "—",
+    unprotectedMeta: "— false blocks",
+    protectedMeta: "— false blocks",
+    rows: SCENARIO_UI.map((meta) => ({ id: meta.id, name: meta.name, unprotected: "—", protected: "—" })),
+    runsLabel: "1,000 simulated runs",
+    failuresByScenario: {},
+    live: true,
+  };
+}
+
 export function emptyRunningSnapshot(runs: number): LoadSnapshot {
   return {
     phase: "running",
@@ -98,6 +115,8 @@ export function emptyRunningSnapshot(runs: number): LoadSnapshot {
       protected: "0 / 0",
     })),
     runsLabel: undefined,
+    completed: 0,
+    total: runs,
     failuresByScenario: {},
     live: true,
   };

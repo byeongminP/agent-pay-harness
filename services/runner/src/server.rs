@@ -102,6 +102,12 @@ impl RunnerService for App {
         let purchase_id = PurchaseId::parse(&body.purchase_id)
             .map_err(|_| Status::invalid_argument("purchase_id"))?;
         let key = purchase_id.as_str().to_string();
+        if simulator::is_load_owned(&key) {
+            return Ok(Response::new(StartPurchaseResponse {
+                purchase_id: key,
+                accepted: true,
+            }));
+        }
         {
             let mut running = self
                 .running

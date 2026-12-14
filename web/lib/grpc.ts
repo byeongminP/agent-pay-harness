@@ -370,6 +370,7 @@ export type LoadRunView = {
   seed: number;
   runs: number;
   finished: boolean;
+  startedAt: string;
   armABadThrough: number;
   armAFalseBlocks: number;
   armBBadThrough: number;
@@ -402,6 +403,7 @@ function mapLoadRun(raw: RawLoadRun): LoadRunView {
     seed: num(raw.seed),
     runs: num(raw.runs),
     finished: Boolean(raw.finished),
+    startedAt: raw.startedAt ?? "",
     armABadThrough: num(raw.armABadThrough),
     armAFalseBlocks: num(raw.armAFalseBlocks),
     armBBadThrough: num(raw.armBBadThrough),

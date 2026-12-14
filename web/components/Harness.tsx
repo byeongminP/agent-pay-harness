@@ -1,18 +1,20 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CANNED_PURCHASE_ID } from "@/lib/canned.mjs";
-import { doneLoad, modelForScreen } from "@/lib/fixtures";
-import { emptyRunningSnapshot } from "@/lib/load";
+import { modelForScreen } from "@/lib/fixtures";
+import { emptyLoadSnapshot, emptyRunningSnapshot } from "@/lib/load";
 import type { LoadSnapshot, PurchaseCard, ScreenModel } from "@/lib/model";
 import { PurchaseStack } from "./ChatView";
 import { ChatReplay } from "./Replay";
 import { InfoPane } from "./InfoPane";
 import { ChartIcon, MicIcon, ReceiptIcon, ShieldOff, ShieldOn } from "./icons";
+import { useLoadRun } from "@/lib/useLoadRun";
 import { LoadTest } from "./LoadTest";
 
 export function Harness({ screen }: { screen: string }) {
   const [state, setState] = useState<ScreenModel>(() => modelForScreen(screen || "01"));
+  const loadStarting = useRef(false);
   const [replayCard, setReplayCard] = useState<PurchaseCard | null>(null);
   const onPurchase = useCallback(
     (card: Omit<PurchaseCard, "id"> | null) => setReplayCard(card ? { ...card, id: CANNED_PURCHASE_ID } : null),
@@ -61,37 +63,12 @@ export function Harness({ screen }: { screen: string }) {
     };
   }, [state.showExample]);
 
-  useEffect(() => {
-    if (state.view !== "load" || !state.load.runId || state.load.phase !== "running") return;
-    const runId = state.load.runId;
-    let cancelled = false;
-    const tick = async () => {
-      try {
-        const res = await fetch(`/api/load-runs?runId=${encodeURIComponent(runId)}`);
-        if (!res.ok || cancelled) return;
-        const body = (await res.json()) as { snapshot?: LoadSnapshot };
-        if (!body.snapshot || cancelled) return;
-        setState((current) => ({
-          ...current,
-          load: body.snapshot!,
-          showExample: false,
-          loadNotice: null,
-        }));
-      } catch {
-        /* keep last snapshot */
-      }
-    };
-    void tick();
-    const timer = window.setInterval(() => void tick(), 1500);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [state.view, state.load.runId, state.load.phase]);
+  useLoadRun(state.view, state.load, setState);
 
   async function onRun() {
-    if (state.load.phase === "running") return;
-    const seedRuns = 100;
+    if (state.load.phase === "running" || loadStarting.current) return;
+    loadStarting.current = true;
+    const seedRuns = 1000;
     setState((current) => ({
       ...current,
       load: { ...emptyRunningSnapshot(seedRuns), runId: undefined },
@@ -115,9 +92,11 @@ export function Harness({ screen }: { screen: string }) {
     } catch {
       setState((current) => ({
         ...current,
-        load: doneLoad,
+        load: emptyLoadSnapshot(),
         loadNotice: "Couldn't start the load test. Try again.",
       }));
+    } finally {
+      loadStarting.current = false;
     }
   }
 
@@ -212,7 +191,7 @@ export function Harness({ screen }: { screen: string }) {
         />
         </div>
       )}
-      {state.showExample && !state.load.live ? <div className="ex">Example</div> : null}
+      {state.showExample && state.view !== "load" && !state.load.live ? <div className="ex">Example</div> : null}
     </div>
   );
 }
