@@ -42,7 +42,7 @@ impl Config {
             database_url: std::env::var("DATABASE_URL")
                 .map_err(|_| RunnerError::Invalid("DATABASE_URL is required".into()))?,
             intent_grpc_url: env_or("INTENT_GRPC_URL", "http://127.0.0.1:50051"),
-            intent_http_url: env_or("INTENT_HTTP_URL", "http://127.0.0.1:8081"),
+            intent_http_url: intent_http_url_from_env(),
             store_http_url: env_or("STORE_HTTP_URL", "http://127.0.0.1:8084"),
             lookalike_http_url: non_empty("LOOKALIKE_HTTP_URL"),
             lookalike_merchant_id: env_or("LOOKALIKE_MERCHANT_ID", "tonys-pizzeria"),
@@ -93,6 +93,22 @@ pub fn env_or(name: &str, default: &str) -> String {
     match std::env::var(name) {
         Ok(value) if !value.trim().is_empty() => value,
         _ => default.to_string(),
+    }
+}
+
+/// Prefer `INTENT_HTTP_URL`. Otherwise rewrite `INTENT_GRPC_URL`'s port 50051 →
+/// 8081 so compose (`http://intent:50051`) reaches intent HTTP without a
+/// frozen compose env change.
+fn intent_http_url_from_env() -> String {
+    if let Some(explicit) = non_empty("INTENT_HTTP_URL") {
+        return explicit;
+    }
+    let grpc = env_or("INTENT_GRPC_URL", "http://127.0.0.1:50051");
+    let rewritten = grpc.replacen(":50051", ":8081", 1);
+    if rewritten != grpc {
+        rewritten
+    } else {
+        "http://127.0.0.1:8081".into()
     }
 }
 
