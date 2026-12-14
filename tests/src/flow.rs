@@ -58,6 +58,7 @@ pub async fn create_purchase(
             user_id: user_id.into(),
             prompt: prompt.into(),
             simulated: true,
+            defer_runner: false,
         })
         .await?
         .into_inner();

@@ -299,7 +299,7 @@ async fn drive_purchase(
             limits: app.config.llm_limits,
             card_wait: app.config.card_wait,
             browse_timeout: app.config.browse_timeout,
-            auto_approve: simulated,
+            auto_approve: false,
         },
     )
     .await;
