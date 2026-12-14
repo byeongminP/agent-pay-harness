@@ -44,7 +44,7 @@ impl DecisionSource for GatewayDecisions {
                  FROM intent.purchases
                  WHERE state IN (
                      'checking_out', 'retrying', 'awaiting_receipt', 'canceling_card',
-                     'card_issued', 'issuing_card'
+                     'card_issued', 'issuing_card', 'confirmed'
                  )
                  ORDER BY created_at ASC
                  LIMIT 500",

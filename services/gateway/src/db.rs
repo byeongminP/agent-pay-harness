@@ -537,14 +537,18 @@ pub enum WebhookAccept {
 }
 
 /// `pending` never replaces a later status. `reversed` may replace `closed`.
-/// Two terminal statuses have no timestamp column, so `reversed` wins over
-/// `closed` and nothing replaces `reversed`.
+/// Webhook fallback reasons also replace `closed` so lost approvals reach the
+/// reconciler (Q37). Nothing replaces `reversed`.
 fn should_apply(current: Option<&str>, incoming: &str) -> bool {
     match current {
         None => true,
         Some(current) if current == incoming => false,
         Some("pending") => true,
-        Some("closed") => incoming == "reversed",
+        Some("closed") => {
+            incoming == "reversed"
+                || incoming == "webhook_timeout"
+                || incoming == "webhook_error"
+        }
         Some(_) => false,
     }
 }

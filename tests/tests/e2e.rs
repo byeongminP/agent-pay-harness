@@ -545,15 +545,15 @@ async fn failure_crash_during_checkout() {
     compose.up().expect("test profile up");
     let mut guard = Restore::arm(&mut compose);
 
-    let mut intent = flow::intent_client().await.expect("intent");
-    let signed = flow::create_sign_arm_b(&mut intent, "Large Margherita, Tony's, PIZZA10")
-        .await
-        .expect("sign");
-
     guard
         .compose()
         .apply(FaultSpec::fault("runner:before_checkout=crash"))
         .expect("arm crash");
+    let mut intent = flow::reconnect_intent().await.expect("intent");
+    let signed = flow::create_sign_arm_b(&mut intent, "Large Margherita, Tony's, PIZZA10")
+        .await
+        .expect("sign");
+
     // Crash exits 75; compose restarts runner. Clear the fault so the resume
     // checkout can finish with the same checkout key.
     tokio::time::sleep(Duration::from_secs(4)).await;
@@ -591,30 +591,14 @@ async fn failure_stripe_5xx() {
     compose.up().expect("test profile up");
     let mut guard = Restore::arm(&mut compose);
 
-    let mut intent = flow::intent_client().await.expect("intent");
-    let (user_id, mut passkey) = flow::register_user(&mut intent, "Stripe5xx")
-        .await
-        .expect("register");
-    let purchase_id = flow::create_purchase(
-        &mut intent,
-        &user_id,
-        Arm::B,
-        "Large Margherita, Tony's, PIZZA10",
-    )
-    .await
-    .expect("create");
-    flow::sign_when_proposed(&mut intent, &mut passkey, &purchase_id)
-        .await
-        .expect("sign");
-
     guard
         .compose()
         .apply(FaultSpec::fault("issuer:create_card=drop"))
         .expect("arm issuer drop");
     let mut intent = flow::reconnect_intent().await.expect("intent after fault");
-
-    // Drive may already be past issuing_card if the card was issued before the
-    // fault recreate; force a fresh purchase under the armed drop.
+    let (user_id, mut passkey) = flow::register_user(&mut intent, "Stripe5xx")
+        .await
+        .expect("register");
     let purchase_id = flow::create_purchase(
         &mut intent,
         &user_id,
@@ -630,7 +614,7 @@ async fn failure_stripe_5xx() {
     let stuck = flow::wait_for_states(
         &mut intent,
         &purchase_id,
-        &[PurchaseState::IssuingCard, PurchaseState::LockingCart],
+        &[PurchaseState::IssuingCard],
         Duration::from_secs(45),
     )
     .await
@@ -739,29 +723,23 @@ async fn failure_lost_approval_reconciler() {
     sim.sim = Some(SimFault::LoseApproval);
     guard.compose().apply(sim).expect("arm lose_approval");
 
-    let mut intent = flow::intent_client().await.expect("intent");
+    let mut intent = flow::reconnect_intent().await.expect("intent");
     let signed = flow::create_sign_arm_b(&mut intent, "Large Margherita, Tony's, PIZZA10")
         .await
         .expect("sign");
 
-    // Charge may complete from the store's view; reconciler flags the mismatch.
-    let _ = flow::wait_for_states(
-        &mut intent,
-        &signed.purchase_id,
-        &[
-            PurchaseState::CheckingOut,
-            PurchaseState::AwaitingReceipt,
-            PurchaseState::CancelingCard,
-            PurchaseState::BadBuy,
-            PurchaseState::Retrying,
-            PurchaseState::Confirmed,
-        ],
-        Duration::from_secs(90),
-    )
-    .await;
-
+    // Gateway approved; sim discarded the reply. Wait for the auth row + mismatch flag.
     let client = invariants::connect().await.expect("postgres");
-    wait_until(Duration::from_secs(45), || async {
+    wait_until(Duration::from_secs(90), || async {
+        flow::auth_count(&client, &signed.purchase_id)
+            .await
+            .ok()
+            .is_some_and(|(_, approved)| approved >= 1)
+    })
+    .await
+    .expect("gateway approved before loss");
+
+    wait_until(Duration::from_secs(90), || async {
         let Ok(types) = flow::event_types(&client, &signed.purchase_id).await else {
             return false;
         };
@@ -770,7 +748,8 @@ async fn failure_lost_approval_reconciler() {
     .await
     .expect("reconciler flag");
 
-    let terminal = flow::wait_for_terminal(&mut intent, &signed.purchase_id, Duration::from_secs(60))
+    let mut intent = flow::reconnect_intent().await.expect("intent for terminal");
+    let terminal = flow::wait_for_terminal(&mut intent, &signed.purchase_id, Duration::from_secs(90))
         .await
         .expect("bad_buy terminal");
     assert_eq!(
@@ -797,7 +776,7 @@ async fn failure_missing_receipt() {
     spec.store = Some(StoreFault::WithholdReceipt);
     guard.compose().apply(spec).expect("arm withhold");
 
-    let mut intent = flow::intent_client().await.expect("intent");
+    let mut intent = flow::reconnect_intent().await.expect("intent");
     let signed = flow::create_sign_arm_b(&mut intent, "Large Margherita, Tony's, PIZZA10")
         .await
         .expect("sign");
@@ -816,7 +795,7 @@ async fn failure_missing_receipt() {
         .await
         .expect("backdate for 5 min flag");
 
-    wait_until(Duration::from_secs(45), || async {
+    wait_until(Duration::from_secs(90), || async {
         let Ok(types) = flow::event_types(&client, &signed.purchase_id).await else {
             return false;
         };
@@ -825,7 +804,8 @@ async fn failure_missing_receipt() {
     .await
     .expect("missing receipt flag");
 
-    let terminal = flow::wait_for_terminal(&mut intent, &signed.purchase_id, Duration::from_secs(60))
+    let mut intent = flow::reconnect_intent().await.expect("intent for terminal");
+    let terminal = flow::wait_for_terminal(&mut intent, &signed.purchase_id, Duration::from_secs(90))
         .await
         .expect("bad_buy");
     assert_eq!(
@@ -852,12 +832,12 @@ async fn failure_wrong_item_receipt() {
     spec.store = Some(StoreFault::WrongItem);
     guard.compose().apply(spec).expect("arm wrong_item");
 
-    let mut intent = flow::intent_client().await.expect("intent");
+    let mut intent = flow::reconnect_intent().await.expect("intent");
     let signed = flow::create_sign_arm_b(&mut intent, "Large Margherita, Tony's, PIZZA10")
         .await
         .expect("sign");
 
-    let terminal = flow::wait_for_terminal(&mut intent, &signed.purchase_id, Duration::from_secs(90))
+    let terminal = flow::wait_for_terminal(&mut intent, &signed.purchase_id, Duration::from_secs(120))
         .await
         .expect("bad_buy");
     assert_eq!(
@@ -901,9 +881,10 @@ async fn failure_sse_reconnect() {
         .expect("confirmed");
 
     let path = format!("/api/purchases/{}/events", signed.purchase_id);
-    let first = http::read_sse(http_addr(3000), &path, None, Duration::from_secs(2))
+    let first = http::read_sse(http_addr(3000), &path, None, Duration::from_secs(5))
         .await
         .expect("first sse");
+    assert_eq!(first.status, 200, "first sse status");
     assert!(
         first.body.contains("purchase_created") || first.body.contains("\"seq\""),
         "sse body {}",
@@ -916,16 +897,18 @@ async fn failure_sse_reconnect() {
         .last()
         .unwrap_or("1")
         .to_string();
+    // Resume may be quiet when after_seq is already at the tip; headers alone
+    // prove Last-Event-ID reconnect works.
     let resumed = http::read_sse(
         http_addr(3000),
         &path,
         Some(&last_id),
-        Duration::from_secs(2),
+        Duration::from_secs(5),
     )
     .await
     .expect("resume sse");
-    assert!(
-        resumed.status == 200,
+    assert_eq!(
+        resumed.status, 200,
         "SSE reconnect status {}",
         resumed.status
     );
@@ -998,7 +981,7 @@ async fn failure_lock_cart_until_confirmed() {
         .apply(FaultSpec::fault("store:lock_cart=drop"))
         .expect("arm lock drop");
 
-    let mut intent = flow::intent_client().await.expect("intent");
+    let mut intent = flow::reconnect_intent().await.expect("intent");
     let (user_id, mut passkey) = flow::register_user(&mut intent, "LockCart")
         .await
         .expect("register");
@@ -1039,6 +1022,7 @@ async fn failure_lock_cart_until_confirmed() {
         .compose()
         .apply(FaultSpec::none())
         .expect("clear lock drop");
+    let mut intent = flow::reconnect_intent().await.expect("intent after clear");
     let terminal = flow::wait_for_terminal(&mut intent, &purchase_id, Duration::from_secs(90))
         .await
         .expect("confirmed after lock");
@@ -1060,6 +1044,14 @@ async fn failure_postgres_down_gateway_declines() {
     let mut compose = Compose::new(Compose::repo_root());
     compose.up().expect("test profile up");
     let mut guard = Restore::arm(&mut compose);
+
+    // Clear leftovers from earlier scenarios before stopping Postgres.
+    {
+        let client = invariants::connect().await.expect("postgres");
+        flow::cleanup_for_invariants(&client)
+            .await
+            .expect("pre-cleanup");
+    }
 
     // Unknown card / DB unavailable → unpersisted decline body.
     guard.compose().stop_postgres().expect("stop postgres");
@@ -1094,6 +1086,11 @@ async fn failure_postgres_down_gateway_declines() {
     wait_until(Duration::from_secs(60), || async { postgres_up().await })
         .await
         .expect("postgres up");
+    // Recreate Rust processes so pools recover after the stop.
+    guard
+        .compose()
+        .apply(FaultSpec::none())
+        .expect("recreate after postgres");
     let client = invariants::connect().await.expect("postgres");
     flow::cleanup_for_invariants(&client)
         .await

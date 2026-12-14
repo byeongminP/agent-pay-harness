@@ -154,7 +154,10 @@ pub fn parse_webhook(body: &[u8]) -> Result<WebhookEvent, ()> {
     };
     let (authorization_id, status) = if let Some(object) = object {
         let authorization_id = authorization_id(object).filter(|id| valid_opaque_id(id));
-        let status = text(object.get("status"));
+        // Prefer request_history webhook fallback reasons so the reconciler can
+        // treat lost approvals as decision mismatches (Q29 / Q37 / §15).
+        let status = fallback_reason(object)
+            .or_else(|| text(object.get("status")));
         (authorization_id, status)
     } else {
         let authorization_id = text(value.get("authorization_id")).filter(|id| valid_opaque_id(id));
@@ -170,6 +173,17 @@ pub fn parse_webhook(body: &[u8]) -> Result<WebhookEvent, ()> {
         authorization_id,
         status,
     })
+}
+
+fn fallback_reason(object: &Value) -> Option<String> {
+    let history = object.get("request_history")?.as_array()?;
+    for entry in history {
+        let reason = text(entry.get("reason"))?.to_ascii_lowercase();
+        if reason == "webhook_timeout" || reason == "webhook_error" {
+            return Some(reason);
+        }
+    }
+    None
 }
 
 pub fn updates_authorization(event_type: &str) -> bool {

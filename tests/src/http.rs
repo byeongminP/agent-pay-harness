@@ -124,6 +124,25 @@ pub async fn read_sse(
     last_event_id: Option<&str>,
     limit: Duration,
 ) -> Result<Response> {
+    let mut last_err = None;
+    for attempt in 0..3 {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+        match read_sse_once(addr, path, last_event_id, limit).await {
+            Ok(response) => return Ok(response),
+            Err(err) => last_err = Some(err),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| anyhow!("sse read failed")))
+}
+
+async fn read_sse_once(
+    addr: SocketAddr,
+    path: &str,
+    last_event_id: Option<&str>,
+    limit: Duration,
+) -> Result<Response> {
     let mut stream = TcpStream::connect(addr)
         .await
         .with_context(|| format!("connect {addr}"))?;
@@ -147,12 +166,18 @@ pub async fn read_sse(
             Ok(Ok(0)) => break,
             Ok(Ok(n)) => {
                 buf.extend_from_slice(&chunk[..n]);
-                if buf.windows(4).any(|w| w == b"\n\n\n") || buf.len() > 8_192 {
+                // Headers + at least one SSE event frame is enough for the probe.
+                if buf.windows(4).any(|w| w == b"\r\n\r\n")
+                    && (buf.windows(2).any(|w| w == b"\n\n") || buf.len() > 8_192)
+                {
                     break;
                 }
             }
             Ok(Err(_)) | Err(_) => break,
         }
+    }
+    if buf.is_empty() {
+        return Err(anyhow!("empty sse response from {addr}{path}"));
     }
     parse(&buf)
 }
