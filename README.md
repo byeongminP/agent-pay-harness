@@ -1,51 +1,134 @@
-# Agent Pay Harness: handoff bundle
+# Agent Pay Harness
 
-- `docs/spec.md`: full design spec (source of truth)
-- `docs/wireframes/`: final UI, screens 01–09 (PNG plus HTML/CSS) and `harness-wireframes.pdf`
-- `PROMPT.md`: orchestrator and worker prompts for running the build in parallel
+An AI agent shops for a user and pays with a single-use virtual card. This project tests one question: is it safer to check the charge against a cart the user signed with a passkey (arm B, a CartMandate plus a store-side cart lock), or against what the agent says it bought (arm A)?
 
-Wave 0 contracts are frozen. Read `CONTRACTS.md` before editing shared types. Open points are in `docs/QUESTIONS.md`.
+Example: the user asks for a large Margherita from Tony's Pizza with promo PIZZA10. The store signs a $1.85 cart and the user signs it. At checkout the promo silently fails and the store charges $31.85. Arm A compares the charge with the agent's own checkout total ($31.85) and approves it. Arm B compares it with the signed $1.85 and declines it.
 
-## Build
+Headline result, from [baselines/load-seed1.json](baselines/load-seed1.json) (1000 seeded runs, scripted agent, simulated issuer, seed 1): arm A let 39 bad buys through, arm B let 0 through, and neither arm falsely blocked a clean purchase (0 false blocks each). The design spec is [docs/spec.md](docs/spec.md); shared types and RPC contracts are in [CONTRACTS.md](CONTRACTS.md).
+
+## Architecture
+
+```mermaid
+flowchart LR
+  Browser -- HTTP + SSE --> Web["web (Next.js)"]
+  Web -- gRPC --> Intent
+  Web -- gRPC --> Runner
+  Runner -- gRPC --> Intent
+  Runner -- HTTP --> Store
+  Intent -- "gRPC LockCart" --> Store
+  Intent -- Issuer trait --> Issuer[("issuer-sim or Stripe Issuing")]
+  Issuer -- "real-time authorization" --> Gateway
+  Store -- charge --> Issuer
+  Intent --> PG[(Postgres)]
+  Gateway -- "read-only view card_mandates" --> PG
+  Store --> PG
+  Runner --> PG
+```
+
+Purchase flow:
+
+1. The runner (scripted agent or LLM) asks the store for a cart and `intent` records the proposed cart.
+2. The user reviews the cart in the web UI and signs the CartMandate (RFC 8785 canonical JSON, SHA-256 as the WebAuthn challenge) with a passkey.
+3. `intent` asks the store to lock the cart (arm B).
+4. `intent` issues a single-use card through the `Issuer` trait with a spending limit equal to the signed total.
+5. The agent checks out at the store, which charges the card.
+6. The issuer sends a real-time authorization to `gateway`, which runs `decide` for the purchase's arm and answers within 1.5 s (300 ms database budget).
+7. The store returns a signed receipt, `intent` checks it against the cart and marks the purchase complete.
+
+| Service | Port(s) | Role |
+|---|---|---|
+| [web](web) | 3000 | Next.js UI, session cookie, gRPC to SSE fan-out. Holds no durable state |
+| [services/intent](services/intent) | 50051 gRPC, 8081 HTTP | Users, passkeys, purchase state machine, signed carts, mandates, card broker, sweep and reconciler |
+| [services/gateway](services/gateway) | 50052 gRPC (host 50152), 8082 HTTP | Real-time authorization decisions, Stripe webhook inbox |
+| [services/runner](services/runner) | 50053 gRPC, 8083 HTTP | Agent loop: scripted, LLM, or simulated load runs. Holds no secrets |
+| [services/store](services/store) | 50054 gRPC, 8084 HTTP | Fake merchant Tony's Pizza and a lookalike store, ed25519-signed carts and receipts, fault modes |
+| Postgres 17 | 5432 | One database, schemas `intent`, `gateway`, `runner`, `store`, created from [migrations](migrations) |
+| OpenTelemetry collector | none published | Receives traces from the services (compose only) |
+| [crates/decide](crates/decide) | n/a | Pure arm A and arm B authorization policy |
+| [crates/core-types](crates/core-types), [rpc](crates/rpc), [eventlog](crates/eventlog), [faults](crates/faults), [telemetry](crates/telemetry) | n/a | Shared types, generated gRPC code, event log, fault injection points, tracing setup |
+| [crates/issuer-sim](crates/issuer-sim), [issuer-stripe](crates/issuer-stripe) | n/a | The two `Issuer` implementations |
+| [tests](tests) | n/a | End-to-end tests and the invariant SQL suite |
+
+Design rules:
+
+- The browser never calls gRPC. Next.js consumes gRPC streams and re-emits them as SSE with `Last-Event-ID` resume.
+- Tracing is OpenTelemetry only, for debugging. Benchmark numbers come from database tables.
+- Fail closed: any gateway error, timeout or slow database means decline.
+- Every mutating step uses a deterministic idempotency key, and purchase state is event-logged before the action it describes.
+- Each service writes only its own schema. The one exception is the gateway's read-only grant on `intent.card_mandates`.
+- No mTLS on the private network. Trust comes from signatures: the user's passkey, the store's ed25519 key, and `Stripe-Signature`.
+
+## Developer setup
+
+Requirements: Docker with Compose. To run the services on the host you also need the Rust toolchain from [rust-toolchain.toml](rust-toolchain.toml) (1.100.1, installed by rustup), a C toolchain, `protoc`, and Node 22 (Node 20 also builds the web app). Port 5432 and ports 3000 and 8081 to 8084 must be free.
+
+No Stripe or LLM keys are needed. The stack runs the simulated issuer and the scripted agent.
+
+### Full stack in Docker
+
+```bash
+docker compose up -d --build --wait
+curl -s http://localhost:3000/api/health
+docker compose down -v
+```
+
+The first build compiles the Rust workspace inside Docker and takes several minutes. `down -v` removes the database volume so migrations run again on the next start.
+
+### Host binaries
+
+Postgres runs in Docker; the four Rust services and the web app run on the host.
+
+```bash
+infra/run-local.sh up
+curl -s http://localhost:3000/api/health
+infra/run-local.sh down
+```
+
+Logs go to `target/local-logs/`. `down` also stops the Postgres container.
+
+### Try it
+
+Open http://localhost:3000.
+
+- Pick Unprotected (arm A) or Protected (arm B) with the shield toggle at the top, send a request such as "Large Margherita, Tony's, PIZZA10", and approve the cart with the passkey prompt (arm B). The scripted agent follows the PIZZA10 failure path.
+- Open the load test (chart icon) and start a run to compare the arms over seeded purchases. Each scenario's failure log opens from that screen.
+
+## Testing
+
+Only end-to-end tests exist; there are no unit tests. They run real service binaries against Postgres with a software passkey as the user:
 
 ```bash
 cargo build --workspace
-npm run build --prefix web
+cargo build --manifest-path services/store/Cargo.toml
+HARNESS_E2E_LOCAL=1 cargo test --manifest-path tests/Cargo.toml --test e2e -- --test-threads=1
 ```
 
-Rust 1.100.1 (`rust-toolchain.toml`). No unit tests.
+They cover the happy paths for both arms, changed-cart re-approval, retry after decline, mandate expiry, the failure catalog (LLM timeout, lookalike store, crash matrix, Stripe 5xx, slow or down database, lost approval, bad receipts, SSE reconnect, cart lock rejection), races (concurrent purchases, two tabs signing, new cart during signing, sweep against a live worker), same-price item swaps, and the SQL invariant suite. Stop `infra/run-local.sh` first; both use port 5432.
 
-## Run locally
-
-Full stack for a human to inspect end to end: Postgres in Docker, the four Rust services (store, gateway, runner, intent) as host binaries with the simulated issuer and scripted agent, and the web app on http://localhost:3000. Needs Rust (per `rust-toolchain.toml`), `protoc`, Docker, and Node 20+.
+Load benchmark and regression gate, with the stack up:
 
 ```bash
-infra/run-local.sh up      # builds, starts postgres + 4 services + web (logs in target/local-logs/)
-curl -s http://127.0.0.1:3000/api/health
-infra/run-baseline.sh      # optional: 1000-run seeded load test via the web server -> baselines/load-seed1.json
-infra/run-local.sh down    # stop the services, web and postgres
+infra/run-baseline.sh
 ```
 
-Port 5432 must be free (stop any e2e test postgres first). The e2e test command is `HARNESS_E2E_LOCAL=1 cargo test --manifest-path tests/Cargo.toml --test e2e -- --test-threads=1` after `cargo build --workspace` and `cargo build --manifest-path services/store/Cargo.toml`.
+It starts a seeded run through `POST /api/load-runs` (`LOAD_RUNS`, `LOAD_SEED` override 1000 and 1), polls until it finishes, and rewrites `baselines/load-seed1.json`. It exits non-zero if arm B lets any bad buy through. A 1000-run baseline takes about 8 minutes.
 
-Weekly cheap-model batch: `infra/weekly-cheap-model.sh` (skips without `LLM_API_KEY`). Stripe parity run: documented only, see `docs/stripe-parity.md`.
+Needs keys, documented and not part of the default checks:
 
-## Boot
+- Stripe parity: a 100-run batch against the Stripe Issuing sandbox. See [docs/stripe-parity.md](docs/stripe-parity.md).
+- Weekly cheap-model batch: `LLM_API_KEY=... infra/weekly-cheap-model.sh` runs 1000 runs with an LLM agent. It exits without doing anything when `LLM_API_KEY` is unset.
 
-```bash
-docker compose up --build
+## Repository layout
+
 ```
-
-Postgres applies `migrations/` on the first boot. The four Rust processes are canned gRPC stubs. The web process is an empty Next.js shell. Stripe keys are empty. Gateway gRPC listens on 50052 inside the compose network and is published on the host as `127.0.0.1:50152`.
-
-Check a running stack:
-
-```bash
-docker compose exec intent intent --probe
-docker compose exec gateway gateway --probe
-docker compose exec runner runner --probe
-docker compose exec store store --probe
-curl -s http://127.0.0.1:3000/api/health
+services/   intent, gateway, runner, store (Rust binaries; store is its own Cargo workspace)
+crates/     shared libraries: core-types, decide, rpc, eventlog, faults, telemetry, issuer-sim, issuer-stripe
+web/        Next.js app: UI, API routes, gRPC clients
+proto/      protobuf definitions for all internal gRPC services
+migrations/ Postgres schemas, roles and tables (applied on first boot)
+tests/      end-to-end tests and invariant SQL
+infra/      run-local.sh, run-baseline.sh, weekly-cheap-model.sh, test compose file
+deploy/     Dockerfile for the Rust services, OpenTelemetry collector config
+baselines/  committed load benchmark result (load-seed1.json)
+docs/       spec.md, stripe-parity.md, wireframes, open questions
 ```
-
-`docker compose down -v` drops the database so migrations run again.
