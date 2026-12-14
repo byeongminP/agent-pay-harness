@@ -11,8 +11,10 @@ use crate::scripted::{scenario_from_prompt, AgentKind};
 use crate::simulator::{self, LoadRequest};
 use crate::store::StoreClient;
 use core_types::{tonys, Arm, PurchaseId, RunId};
+use crate::db::{FailureDetail, LoadRunRow};
 use rpc::v1::runner_service_server::{RunnerService, RunnerServiceServer};
 use rpc::v1::{
+    GetLoadRunRequest, ListLoadRunsRequest, ListLoadRunsResponse, LoadFailure, LoadRun,
     StartLoadRunRequest, StartLoadRunResponse, StartPurchaseRequest, StartPurchaseResponse,
 };
 use std::collections::HashSet;
@@ -189,6 +191,73 @@ impl RunnerService for App {
             run_id,
             accepted: true,
         }))
+    }
+
+    async fn get_load_run(
+        &self,
+        request: Request<GetLoadRunRequest>,
+    ) -> Result<Response<LoadRun>, Status> {
+        let run_id = request.into_inner().run_id;
+        let row = self
+            .db
+            .get_run(&run_id)
+            .await
+            .map_err(|err| Status::internal(err.to_string()))?
+            .ok_or_else(|| Status::not_found("load run"))?;
+        Ok(Response::new(to_proto_run(row)))
+    }
+
+    async fn list_load_runs(
+        &self,
+        request: Request<ListLoadRunsRequest>,
+    ) -> Result<Response<ListLoadRunsResponse>, Status> {
+        let limit = request.into_inner().limit;
+        let limit = if limit == 0 { 10 } else { limit };
+        let rows = self
+            .db
+            .list_runs(limit)
+            .await
+            .map_err(|err| Status::internal(err.to_string()))?;
+        Ok(Response::new(ListLoadRunsResponse {
+            runs: rows.into_iter().map(to_proto_run).collect(),
+        }))
+    }
+}
+
+fn to_proto_run(row: LoadRunRow) -> LoadRun {
+    LoadRun {
+        run_id: row.run_id,
+        seed: row.seed,
+        agent: row.agent,
+        issuer: row.issuer,
+        runs: row.runs,
+        scenario_mix_json: row.scenario_mix_json,
+        arm_a_bad_through: row.arm_a_bad_through,
+        arm_a_false_blocks: row.arm_a_false_blocks,
+        arm_b_bad_through: row.arm_b_bad_through,
+        arm_b_false_blocks: row.arm_b_false_blocks,
+        per_scenario_json: row.per_scenario_json,
+        last_failures: row.last_failures.into_iter().map(to_proto_failure).collect(),
+        started_at: row.started_at,
+        finished_at: row.finished_at,
+        finished: row.finished,
+        fault_profile: row.fault_profile,
+    }
+}
+
+fn to_proto_failure(detail: FailureDetail) -> LoadFailure {
+    LoadFailure {
+        purchase_id: detail.purchase_id,
+        scenario: detail.scenario,
+        arm: detail.arm,
+        time: detail.time,
+        summary: detail.summary,
+        explanation: detail.explanation,
+        approved: detail.approved,
+        blocked: detail.blocked,
+        run_index: detail.run_index,
+        irreversible: detail.irreversible,
+        prompt: detail.prompt,
     }
 }
 
