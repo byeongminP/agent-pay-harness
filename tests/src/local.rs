@@ -22,6 +22,7 @@ pub struct LocalStack {
     root: PathBuf,
     log_dir: PathBuf,
     children: HashMap<&'static str, Child>,
+    web: Option<Child>,
     pub spec: FaultSpec,
 }
 
@@ -34,6 +35,7 @@ impl LocalStack {
             root,
             log_dir,
             children: HashMap::new(),
+            web: None,
             spec: FaultSpec::none(),
         })
     }
@@ -123,6 +125,68 @@ impl LocalStack {
             self.wait_healthy(Duration::from_secs(30))?;
         }
         Ok(())
+    }
+
+    /// Run the real Next.js server (`next start`) on 127.0.0.1:3000 against the
+    /// local intent gRPC port. Installs/builds `web/` on first use. Errors when
+    /// Node is unavailable so the caller can fall back to a health stub.
+    pub fn start_web(&mut self, root: &Path) -> Result<()> {
+        self.stop_web();
+        let web = root.join("web");
+        let npm = |args: &[&str]| -> Result<()> {
+            let st = Command::new("npm")
+                .current_dir(&web)
+                .args(args)
+                .stdout(Stdio::null())
+                .status()
+                .context("run npm (is Node installed?)")?;
+            if st.success() {
+                Ok(())
+            } else {
+                Err(anyhow!("npm {args:?} failed"))
+            }
+        };
+        if !web.join("node_modules").is_dir() {
+            npm(&["ci"])?;
+        }
+        if !web.join(".next/BUILD_ID").is_file() {
+            npm(&["run", "build"])?;
+        }
+        let log_path = self.log_dir.join("web.log");
+        let log = OpenOptions::new().create(true).append(true).open(&log_path)?;
+        let err = log.try_clone()?;
+        let child = Command::new("node")
+            .current_dir(&web)
+            .args(["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", "3000"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(log))
+            .stderr(Stdio::from(err))
+            .env("INTENT_GRPC_ADDR", "127.0.0.1:50051")
+            .env("RUNNER_GRPC_ADDR", "127.0.0.1:50053")
+            .spawn()
+            .context("spawn next start")?;
+        self.web = Some(child);
+        let start = std::time::Instant::now();
+        while !http_ok_path(3000, "/api/health") {
+            if start.elapsed() > Duration::from_secs(30) {
+                self.stop_web();
+                return Err(anyhow!("next start not healthy on :3000"));
+            }
+            thread::sleep(Duration::from_millis(200));
+        }
+        Ok(())
+    }
+
+    fn stop_web(&mut self) {
+        if let Some(mut child) = self.web.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        // Next renames its process title, so match both names.
+        for pattern in ["next/dist/bin/next start", "^next-server"] {
+            let _ = Command::new("pkill").args(["-f", pattern]).status();
+        }
+        thread::sleep(Duration::from_millis(200));
     }
 
     pub fn stop_all(&mut self) {
@@ -255,6 +319,10 @@ impl LocalStack {
 }
 
 fn http_ok(port: u16) -> bool {
+    http_ok_path(port, "/health")
+}
+
+fn http_ok_path(port: u16, path: &str) -> bool {
     let Ok(mut stream) = std::net::TcpStream::connect_timeout(
         &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
         Duration::from_millis(200),
@@ -263,7 +331,7 @@ fn http_ok(port: u16) -> bool {
     };
     use std::io::{Read, Write};
     let _ = stream.set_read_timeout(Some(Duration::from_millis(300)));
-    let req = format!("GET /health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+    let req = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
     if stream.write_all(req.as_bytes()).is_err() {
         return false;
     }
@@ -275,6 +343,7 @@ fn http_ok(port: u16) -> bool {
 
 impl Drop for LocalStack {
     fn drop(&mut self) {
+        self.stop_web();
         self.stop_all();
     }
 }

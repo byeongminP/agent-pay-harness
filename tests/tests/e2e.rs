@@ -1296,7 +1296,6 @@ async fn failure_wrong_item_receipt() {
 }
 
 #[tokio::test]
-#[ignore = "needs Next.js SSE (/api/purchases/:id/events); local mode only stubs /api/health"]
 async fn failure_sse_reconnect() {
     let _lock = compose_lock();
     let mut compose = Compose::new(Compose::repo_root());

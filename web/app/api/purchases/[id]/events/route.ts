@@ -24,6 +24,8 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   const last = request.headers.get("last-event-id");
   let after = last && /^\d+$/.test(last) ? Number(last) : 0;
   const encoder = new TextEncoder();
+  // Reconnect delay hint, sent once with the first frame (never as its own frame).
+  let preamble = "retry: 1000\n";
 
   const stream = new ReadableStream({
     async start(controller) {
@@ -31,7 +33,8 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       const send = (chunk: string) => {
         if (closed) return;
         try {
-          controller.enqueue(encoder.encode(chunk));
+          controller.enqueue(encoder.encode(preamble + chunk));
+          preamble = "";
         } catch {
           closed = true;
         }
