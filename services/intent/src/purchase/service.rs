@@ -40,11 +40,6 @@ impl PurchaseService {
         }
     }
 
-    pub fn config(&self) -> &PurchaseConfig {
-        &self.config
-    }
-
-    /// Open a pool for `DATABASE_URL` (`postgres://...`). Integration owns process startup.
     pub fn postgres_pool(database_url: &str) -> Result<deadpool_postgres::Pool, PurchaseError> {
         let config = database_url
             .parse::<tokio_postgres::Config>()

@@ -40,19 +40,6 @@ async fn main() -> ExitCode {
         return faults::parse_faults_and_exit();
     }
     let addrs = addrs();
-    if grpc_api::wants_client(&args) {
-        let _guard = telemetry::init("gateway");
-        return match grpc_api::fetch_json(addrs.grpc, &args).await {
-            Ok(body) => {
-                println!("{body}");
-                ExitCode::SUCCESS
-            }
-            Err(err) => {
-                eprintln!("{err}");
-                ExitCode::from(1)
-            }
-        };
-    }
     if args.iter().any(|arg| arg == "--healthcheck") {
         return health_exit(addrs.grpc).await;
     }

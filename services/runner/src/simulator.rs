@@ -108,7 +108,7 @@ pub async fn drive(
         let prompt = format!("plant:{} arm {}", scenario.as_str(), arm.as_str());
         let created = intent
             .create_purchase(
-                &RequestId::generate().to_string(),
+                RequestId::generate().as_str(),
                 &request.user_id,
                 arm,
                 &prompt,

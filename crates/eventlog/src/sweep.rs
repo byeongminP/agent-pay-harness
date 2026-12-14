@@ -12,7 +12,7 @@ use crate::db::{
     check_owner, parse_arm, parse_attempt, parse_state, parse_user, terminal_names, ttl_secs,
 };
 use crate::error::EventLogError;
-use crate::reconcile::{DecisionSource, NoDecisions, ReconcilePass};
+use crate::reconcile::{DecisionSource, ReconcilePass};
 
 /// How many purchases one claim statement takes.
 const CLAIM_BATCH: i64 = 32;
@@ -39,16 +39,6 @@ pub struct ClaimedPurchase {
 pub trait PurchaseDriver: Send + Sync {
     /// Drive one claimed purchase from `last_event`. Idempotent: the sweep may call it again.
     async fn resume(&self, claimed: &ClaimedPurchase) -> Result<(), EventLogError>;
-}
-
-/// Placeholder until the purchase state machine (chunk I2) is wired.
-pub struct NopDriver;
-
-#[async_trait]
-impl PurchaseDriver for NopDriver {
-    async fn resume(&self, _claimed: &ClaimedPurchase) -> Result<(), EventLogError> {
-        Ok(())
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -270,9 +260,4 @@ struct RawClaim {
     attempt_no: i32,
     simulated: bool,
     lease_until: DateTime<Utc>,
-}
-
-/// Build a loop that reconciles nothing and resumes nothing, for wiring checks.
-pub fn idle_loop(log: PgEventLog, owner: impl Into<String>) -> Result<SweepLoop, EventLogError> {
-    SweepLoop::new(log, owner, Arc::new(NopDriver), Arc::new(NoDecisions))
 }

@@ -23,13 +23,6 @@ pub struct AppendResult {
     pub inserted: bool,
 }
 
-/// What the side effect returned after the event row was committed.
-#[derive(Debug)]
-pub struct ActionOutcome<T> {
-    pub appended: AppendResult,
-    pub value: T,
-}
-
 /// Inputs for `EventType::idem_key`. The key is never taken from the caller.
 #[derive(Debug, Clone)]
 pub struct AppendRequest {
@@ -49,16 +42,6 @@ impl AppendRequest {
             external_id: None,
             payload: serde_json::json!({}),
         }
-    }
-
-    pub fn attempt(mut self, attempt_no: u32) -> Self {
-        self.attempt_no = attempt_no;
-        self
-    }
-
-    pub fn external_id(mut self, external_id: impl Into<String>) -> Self {
-        self.external_id = Some(external_id.into());
-        self
     }
 
     pub fn payload(mut self, payload: serde_json::Value) -> Self {
@@ -162,57 +145,6 @@ impl PgEventLog {
         };
         tx.commit().await?;
         Ok(AppendResult { event, inserted })
-    }
-
-    /// Commit the event, then run `action`.
-    ///
-    /// The action runs for a fresh insert and for a replay. A crash between the
-    /// commit and the side effect leaves the event in place, and the next call
-    /// builds the same `idem_key` and runs the action again. The action must be
-    /// safe to repeat (the issuer and store keys are deterministic).
-    pub async fn append_before_action<T, F, Fut>(
-        &self,
-        request: AppendRequest,
-        action: F,
-    ) -> Result<ActionOutcome<T>, EventLogError>
-    where
-        F: FnOnce(AppendResult) -> Fut,
-        Fut: std::future::Future<Output = Result<T, EventLogError>>,
-    {
-        let appended = self.append(request).await?;
-        let idem_key = appended.event.idem_key.clone();
-        let inserted = appended.inserted;
-        match action(appended.clone()).await {
-            Ok(value) => Ok(ActionOutcome { appended, value }),
-            Err(err) => {
-                tracing::error!(
-                    %idem_key,
-                    inserted,
-                    %err,
-                    "side effect failed after the event was written"
-                );
-                Err(err)
-            }
-        }
-    }
-
-    pub async fn events_after(
-        &self,
-        purchase_id: &PurchaseId,
-        after_seq: i64,
-    ) -> Result<Vec<EventRecord>, EventLogError> {
-        let after_seq = after_seq.max(0);
-        let rows = sqlx::query(
-            "SELECT purchase_id, seq, idem_key, type, payload, at
-             FROM intent.events
-             WHERE purchase_id = $1 AND seq > $2
-             ORDER BY seq ASC",
-        )
-        .bind(purchase_id.as_str())
-        .bind(after_seq)
-        .fetch_all(&self.pool)
-        .await?;
-        rows.iter().map(event_from_row).collect()
     }
 
     pub async fn last_event(

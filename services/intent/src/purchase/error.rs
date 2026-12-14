@@ -18,10 +18,6 @@ pub enum PurchaseError {
 }
 
 impl PurchaseError {
-    pub fn reason(code: ReasonCode) -> Self {
-        Self::Reason(code)
-    }
-
     /// gRPC status for this error. Database text is not included.
     pub fn to_status(&self) -> tonic::Status {
         match self {

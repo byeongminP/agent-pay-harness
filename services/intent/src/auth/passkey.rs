@@ -3,7 +3,7 @@ use base64::Engine;
 use core_types::UserId;
 use ulid::Ulid;
 use webauthn_rs::prelude::{
-    Passkey, PasskeyAuthentication, PublicKeyCredential, RequestChallengeResponse, Url, Uuid,
+    Passkey, PasskeyAuthentication, PublicKeyCredential, Url, Uuid,
     WebauthnError,
 };
 
@@ -139,25 +139,6 @@ pub(crate) fn state_with_challenge(
     serde_json::from_value(value).map_err(json_bug)
 }
 
-/// Browser options for `navigator.credentials.get`. The library's random
-/// challenge is replaced with the mandate hash before the JSON is returned.
-/// Field path in webauthn-rs 0.6: `publicKey.challenge`, base64url.
-pub(crate) fn ceremony_with_challenge(
-    ceremony: &RequestChallengeResponse,
-    challenge: &[u8],
-) -> Result<String, AuthError> {
-    let mut value = serde_json::to_value(ceremony).map_err(json_bug)?;
-    let slot = value
-        .get_mut("publicKey")
-        .and_then(|options| options.get_mut("challenge"))
-        .ok_or_else(|| {
-            tracing::error!("authentication ceremony has no publicKey.challenge");
-            AuthError::Internal
-        })?;
-    *slot = serde_json::Value::String(URL_SAFE_NO_PAD.encode(challenge));
-    serde_json::to_string(&value).map_err(json_bug)
-}
-
 pub(crate) fn check_assertion_fields(
     credential_id: &str,
     authenticator_data: &[u8],
@@ -175,32 +156,6 @@ pub(crate) fn check_assertion_fields(
         return Err(AuthError::InvalidArgument);
     }
     Ok(())
-}
-
-/// Q13 document for `intent.mandates.passkey_signature`. Each field is base64url
-/// without padding. Chunk I2 stores this string as jsonb after a successful
-/// [`super::Auth::verify_mandate_assertion`].
-pub fn passkey_signature_json(
-    credential_id: &str,
-    authenticator_data: &[u8],
-    client_data_json: &[u8],
-    signature: &[u8],
-) -> Result<String, AuthError> {
-    check_assertion_fields(
-        credential_id,
-        authenticator_data,
-        client_data_json,
-        signature,
-    )?;
-    let raw = decode_credential_id(credential_id).map_err(|_| AuthError::InvalidArgument)?;
-    let credential_id = credential_id_text(&raw).map_err(|_| AuthError::InvalidArgument)?;
-    let value = serde_json::json!({
-        "credential_id": credential_id,
-        "authenticator_data": URL_SAFE_NO_PAD.encode(authenticator_data),
-        "client_data_json": URL_SAFE_NO_PAD.encode(client_data_json),
-        "signature": URL_SAFE_NO_PAD.encode(signature),
-    });
-    serde_json::to_string(&value).map_err(json_bug)
 }
 
 pub(crate) fn assertion_credential(

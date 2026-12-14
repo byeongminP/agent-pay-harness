@@ -59,13 +59,3 @@ pub fn decode(bytes: &[u8]) -> Result<CheckoutHttpResponse, RunnerError> {
     serde_json::from_slice(bytes)
         .map_err(|err| RunnerError::Store(format!("checkout response: {err}")))
 }
-
-pub fn forbidden_keys_absent(bytes: &[u8]) -> bool {
-    let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) else {
-        return false;
-    };
-    let Some(object) = value.as_object() else {
-        return false;
-    };
-    FORBIDDEN_KEYS.iter().all(|key| !object.contains_key(*key))
-}

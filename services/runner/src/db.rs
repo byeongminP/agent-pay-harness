@@ -199,29 +199,6 @@ impl Db {
         Ok(())
     }
 
-    pub async fn load_run_mix(&self, run_id: &str) -> Result<Option<String>, RunnerError> {
-        let client = self.client.lock().await;
-        let rows = client
-            .query(
-                "SELECT scenario_mix::text, finished_at IS NOT NULL
-                 FROM runner.load_runs WHERE run_id = $1",
-                &[&run_id],
-            )
-            .await
-            .map_err(|err| RunnerError::Database(db_err(&err)))?;
-        let Some(row) = rows.first() else {
-            return Ok(None);
-        };
-        let mix: String = row.get(0);
-        let finished: bool = row.get(1);
-        if !finished {
-            return Err(RunnerError::Database(
-                "load run was not marked finished".into(),
-            ));
-        }
-        Ok(Some(mix))
-    }
-
     pub async fn get_run(&self, run_id: &str) -> Result<Option<LoadRunRow>, RunnerError> {
         let client = self.client.lock().await;
         let rows = client

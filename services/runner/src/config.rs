@@ -63,7 +63,6 @@ impl Config {
             browse_timeout: LLM_RUN_TIMEOUT,
         })
     }
-
 }
 
 pub fn env_or(name: &str, default: &str) -> String {

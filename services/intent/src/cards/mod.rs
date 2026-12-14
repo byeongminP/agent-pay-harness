@@ -81,8 +81,4 @@ mod model;
 mod reveal;
 
 pub use broker::CardBroker;
-pub use cancel::CancelOutcome;
-pub use error::CardError;
-pub use issue::IssueOutcome;
-pub use model::{CardRecord, IssuerKind};
-pub use reveal::RevealedCard;
+pub use model::IssuerKind;

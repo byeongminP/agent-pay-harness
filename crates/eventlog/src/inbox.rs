@@ -30,12 +30,6 @@ pub struct InboxTx {
     tx: Transaction<'static, Postgres>,
 }
 
-/// Row in `gateway.authorizations` as the inbox reads it back.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AuthorizationFinal {
-    pub final_status: Option<String>,
-}
-
 impl PgInbox {
     pub async fn connect(database_url: &str) -> Result<Self, EventLogError> {
         Ok(Self {
@@ -101,30 +95,6 @@ impl PgInbox {
             })
         })
         .await
-    }
-
-    pub async fn already_processed(&self, event_id: &str) -> Result<bool, EventLogError> {
-        validate_event_id(event_id)?;
-        let found: Option<i32> =
-            sqlx::query_scalar("SELECT 1 FROM gateway.processed_webhooks WHERE event_id = $1")
-                .bind(event_id)
-                .fetch_optional(&self.pool)
-                .await?;
-        Ok(found.is_some())
-    }
-
-    pub async fn authorization_final(
-        &self,
-        authorization_id: &str,
-    ) -> Result<Option<AuthorizationFinal>, EventLogError> {
-        OpaqueId::parse(authorization_id)?;
-        let status: Option<Option<String>> = sqlx::query_scalar(
-            "SELECT final_status FROM gateway.authorizations WHERE authorization_id = $1",
-        )
-        .bind(authorization_id)
-        .fetch_optional(&self.pool)
-        .await?;
-        Ok(status.map(|final_status| AuthorizationFinal { final_status }))
     }
 
     async fn insert_new(
