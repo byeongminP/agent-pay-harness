@@ -558,44 +558,35 @@ async fn idempotency_crash_matrix_end_state() {
 
         // Fresh channel after recreate.
         let mut intent = connect_intent().await.expect("intent after arm");
-        let purchase_id = match create_arm_b(&mut intent, &user_id).await {
-            Ok(id) => id,
-            Err(err) => {
-                // after:purchase_created can kill intent mid-RPC; recover and find the row.
-                eprintln!("create under {}: {err:#}", point.fault_env);
-                guard
-                    .compose()
-                    .apply(FaultSpec::none())
-                    .expect("clear fault after create failure");
-                tokio::time::sleep(Duration::from_secs(2)).await;
-                let mut intent = connect_intent().await.expect("intent after create fail");
-                // Recreate with a new request after fault clear is a different purchase;
-                // instead wait for any recent non-terminal and drive it, or retry create.
-                let id = create_arm_b(&mut intent, &user_id)
-                    .await
-                    .unwrap_or_else(|err| panic!("create after clear {}: {err:#}", point.fault_env));
-                let end = recover_arm_b(
-                    guard.compose(),
-                    &mut intent,
-                    &user_id,
-                    &mut passkey,
-                    &id,
-                    &point,
-                )
-                .await
-                .unwrap_or_else(|err| panic!("recover {}: {err:#}", point.fault_env));
-                assert_end_matches(&baseline, &end, &point.fault_env);
-                continue;
-            }
-        };
+        let request_id = RequestId::generate();
+        let (purchase_id, fault_still_armed) =
+            match create_arm_b_with_request(&mut intent, &user_id, &request_id).await {
+                Ok(id) => (id, true),
+                Err(err) => {
+                    // after:purchase_created can kill intent after the row commits.
+                    eprintln!("create under {}: {err:#}", point.fault_env);
+                    guard
+                        .compose()
+                        .apply(FaultSpec::none())
+                        .expect("clear fault after create failure");
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    intent = connect_intent().await.expect("intent after create fail");
+                    let id = create_arm_b_with_request(&mut intent, &user_id, &request_id)
+                        .await
+                        .unwrap_or_else(|err| {
+                            panic!("idempotent create after clear {}: {err:#}", point.fault_env)
+                        });
+                    (id, false)
+                }
+            };
 
         let end = recover_arm_b(
             guard.compose(),
             &mut intent,
-            &user_id,
             &mut passkey,
             &purchase_id,
             &point,
+            fault_still_armed,
         )
         .await
         .unwrap_or_else(|err| panic!("recover {}: {err:#}", point.fault_env));
@@ -664,7 +655,14 @@ async fn create_arm_b(
     intent: &mut IntentServiceClient<tonic::transport::Channel>,
     user_id: &str,
 ) -> anyhow::Result<String> {
-    let request_id = RequestId::generate();
+    create_arm_b_with_request(intent, user_id, &RequestId::generate()).await
+}
+
+async fn create_arm_b_with_request(
+    intent: &mut IntentServiceClient<tonic::transport::Channel>,
+    user_id: &str,
+    request_id: &RequestId,
+) -> anyhow::Result<String> {
     let created = intent
         .create_purchase(CreatePurchaseRequest {
             request_id: request_id.as_str().into(),
@@ -693,58 +691,62 @@ async fn run_arm_b_purchase(
 async fn recover_arm_b(
     compose: &mut Compose,
     intent: &mut IntentServiceClient<tonic::transport::Channel>,
-    _user_id: &str,
     passkey: &mut SoftwarePasskey,
     purchase_id: &str,
     point: &harness_e2e::crash_matrix::CrashPoint,
+    fault_still_armed: bool,
 ) -> anyhow::Result<EndSnapshot> {
     let point_name = point.point.as_str();
     let service = point.service;
-
-    // Drive as far as we can while the fault is armed: wait for propose/sign,
-    // and watch for the crash log so we can clear FAULT before a crash loop.
-    let armed_deadline = tokio::time::Instant::now() + Duration::from_secs(45);
     let mut signed = false;
-    while tokio::time::Instant::now() < armed_deadline {
-        if compose.saw_crash(service, point_name).unwrap_or(false) {
-            break;
-        }
-        let purchase = match intent
-            .get_purchase(GetPurchaseRequest {
-                purchase_id: purchase_id.into(),
-            })
-            .await
-        {
-            Ok(response) => response.into_inner(),
-            Err(_) => {
-                tokio::time::sleep(Duration::from_millis(400)).await;
-                if let Ok(client) = connect_intent().await {
-                    *intent = client;
-                }
-                continue;
+
+    if fault_still_armed {
+        // Drive as far as we can while the fault is armed: wait for propose/sign,
+        // and watch for the crash log so we can clear FAULT before a crash loop.
+        let armed_deadline = tokio::time::Instant::now() + Duration::from_secs(45);
+        while tokio::time::Instant::now() < armed_deadline {
+            if compose.saw_crash(service, point_name).unwrap_or(false) {
+                break;
             }
-        };
-        let state = rpc::state_from_i32(purchase.state).unwrap_or(PurchaseState::Created);
-        if state.is_terminal() {
-            break;
-        }
-        if !signed && state == PurchaseState::AwaitingSignature {
-            match sign_when_proposed(intent, passkey, purchase_id, Duration::from_secs(15)).await {
-                Ok(()) => signed = true,
+            let purchase = match intent
+                .get_purchase(GetPurchaseRequest {
+                    purchase_id: purchase_id.into(),
+                })
+                .await
+            {
+                Ok(response) => response.into_inner(),
                 Err(_) => {
+                    tokio::time::sleep(Duration::from_millis(400)).await;
                     if let Ok(client) = connect_intent().await {
                         *intent = client;
                     }
+                    continue;
+                }
+            };
+            let state = rpc::state_from_i32(purchase.state).unwrap_or(PurchaseState::Created);
+            if state.is_terminal() {
+                break;
+            }
+            if !signed && state == PurchaseState::AwaitingSignature {
+                match sign_when_proposed(intent, passkey, purchase_id, Duration::from_secs(15))
+                    .await
+                {
+                    Ok(()) => signed = true,
+                    Err(_) => {
+                        if let Ok(client) = connect_intent().await {
+                            *intent = client;
+                        }
+                    }
                 }
             }
+            tokio::time::sleep(Duration::from_millis(300)).await;
         }
-        tokio::time::sleep(Duration::from_millis(300)).await;
-    }
 
-    // Clear FAULT so recovery can finish (crash loops need this).
-    compose.apply(FaultSpec::none())?;
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    *intent = connect_intent().await?;
+        // Clear FAULT so recovery can finish (crash loops need this).
+        compose.apply(FaultSpec::none())?;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        *intent = connect_intent().await?;
+    }
 
     if !signed {
         let _ = sign_when_proposed(intent, passkey, purchase_id, Duration::from_secs(60)).await;
