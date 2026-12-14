@@ -157,8 +157,10 @@ impl RunnerService for App {
         if body.issuer != "sim" && body.issuer != "stripe" {
             return Err(Status::invalid_argument("issuer must be sim or stripe"));
         }
-        if body.runs == 0 || body.runs > simulator::MAX_LOAD_RUNS {
-            return Err(Status::invalid_argument("runs must be 1..=10000"));
+        if body.runs < 2 || body.runs % 2 != 0 || body.runs > simulator::MAX_LOAD_RUNS {
+            return Err(Status::invalid_argument(
+                "runs must be an even number in 2..=10000 (each case runs on both arms)",
+            ));
         }
         let llm =
             llm_client(&self.config).map_err(|err| Status::failed_precondition(err.to_string()))?;

@@ -252,15 +252,29 @@ fn must(body: CartBody) -> CartBody {
     body
 }
 
-/// Seeded order of `(scenario, arm)` for a load run. Same seed and size
-/// produce the same sequence. Arms alternate after the shuffle so both arms
-/// appear. The runner does not send the arm to the store.
-/// Load-test mix: 60% clean, the other 40% split evenly across the six planted
-/// mistakes (remainders go to the earlier types). Every type is exercised on
-/// both arms for runs >= 24.
-pub fn stratified_counts(runs: u32) -> core_types::ScenarioCounts {
-    let clean = runs * 6 / 10;
-    let planted = runs - clean;
+/// One run of a paired load test: case `case` of the plan, on `arm`. The A and
+/// B runs of a case share `case` and `scenario`, so they are the same input.
+/// Anything derived from the seed must be keyed by `case`, never by run index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlannedRun {
+    pub case: usize,
+    pub scenario: Scenario,
+    pub arm: core_types::Arm,
+}
+
+/// Paired load test: `runs` must be even and >= 2; it means `runs / 2` cases,
+/// each run once on arm A and once on arm B. Odd `runs` is rejected by the
+/// caller (`paired_cases` returns None).
+pub fn paired_cases(runs: u32) -> Option<u32> {
+    (runs >= 2 && runs % 2 == 0).then_some(runs / 2)
+}
+
+/// Mix per case: 60% clean, the other 40% split evenly across the six planted
+/// mistakes (remainders go to the earlier types). 500 cases is 300 clean and
+/// 200 planted: 34, 34, 33, 33, 33, 33.
+pub fn case_counts(cases: u32) -> core_types::ScenarioCounts {
+    let clean = cases * 6 / 10;
+    let planted = cases - clean;
     let each = planted / 6;
     let extra = planted % 6;
     let n = |i: u32| each + u32::from(i < extra);
@@ -275,9 +289,29 @@ pub fn stratified_counts(runs: u32) -> core_types::ScenarioCounts {
     }
 }
 
-pub fn scenario_sequence(seed: i64, runs: u32) -> Vec<(Scenario, core_types::Arm)> {
-    let counts = stratified_counts(runs);
-    let mut bag = Vec::with_capacity(runs as usize);
+/// Mix stored for the load run, counted in runs: every case is run on both
+/// arms, so each count is twice the per-case count and the total is `runs`.
+/// `runs` must be even (see `paired_cases`).
+pub fn stratified_counts(runs: u32) -> core_types::ScenarioCounts {
+    let c = case_counts(runs / 2);
+    core_types::ScenarioCounts {
+        promo_not_applied: c.promo_not_applied * 2,
+        wrong_pizza: c.wrong_pizza * 2,
+        cheaper_pizza: c.cheaper_pizza * 2,
+        lookalike_store: c.lookalike_store * 2,
+        double_charge: c.double_charge * 2,
+        injected_page: c.injected_page * 2,
+        clean: c.clean * 2,
+    }
+}
+
+/// Seeded plan: the cases are shuffled by seed, then each case yields its arm A
+/// run followed by its arm B run. Same seed and size give the same plan.
+/// The runner does not send the arm to the store.
+pub fn scenario_sequence(seed: i64, runs: u32) -> Vec<PlannedRun> {
+    let cases = paired_cases(runs).unwrap_or(0);
+    let counts = case_counts(cases);
+    let mut bag = Vec::with_capacity(cases as usize);
     push_n(
         &mut bag,
         Scenario::PromoNotApplied,
@@ -295,13 +329,10 @@ pub fn scenario_sequence(seed: i64, runs: u32) -> Vec<(Scenario, core_types::Arm
     order
         .into_iter()
         .enumerate()
-        .map(|(position, index)| {
-            let arm = if position % 2 == 0 {
-                core_types::Arm::A
-            } else {
-                core_types::Arm::B
-            };
-            (bag[index], arm)
+        .flat_map(|(case, index)| {
+            let scenario = bag[index];
+            [core_types::Arm::A, core_types::Arm::B]
+                .map(|arm| PlannedRun { case, scenario, arm })
         })
         .collect()
 }

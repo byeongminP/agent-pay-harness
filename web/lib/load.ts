@@ -57,13 +57,18 @@ export function snapshotFromLoadRun(run: LoadRunView): LoadSnapshot {
     unprotectedMeta: `${formatRuns(run.armAFalseBlocks)} false blocks`,
     protectedMeta: `${formatRuns(run.armBFalseBlocks)} false blocks`,
     rows,
-    runsLabel: run.finished ? `${formatRuns(run.runs)} runs` : undefined,
+    runsLabel: run.finished ? casesLabel(run.runs) : undefined,
     runId: run.runId,
     completed: run.finished ? run.runs : Math.min(run.runs, tallies.reduce((n, t) => n + t.total, 0)),
     total: run.runs,
     failuresByScenario,
     live: true,
   };
+}
+
+/** Paired test: every case runs once on each arm. */
+function casesLabel(runs: number): string {
+  return `${formatRuns(Math.floor(runs / 2))} cases × 2 arms`;
 }
 
 function parseTallies(raw: string): Tally[] {
@@ -95,7 +100,7 @@ export function emptyLoadSnapshot(): LoadSnapshot {
     unprotectedMeta: "— false blocks",
     protectedMeta: "— false blocks",
     rows: SCENARIO_UI.map((meta) => ({ id: meta.id, name: meta.name, unprotected: "—", protected: "—" })),
-    runsLabel: "1,000 simulated runs",
+    runsLabel: casesLabel(1000),
     failuresByScenario: {},
     live: true,
   };

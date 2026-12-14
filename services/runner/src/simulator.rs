@@ -7,7 +7,7 @@ use crate::error::RunnerError;
 use crate::intent::IntentClient;
 use crate::llm::{LlmClient, LlmLimits};
 use crate::purchase::{run_purchase, PurchaseJob, PurchaseOutcome};
-use crate::scripted::{scenario_sequence, stratified_counts, AgentKind, Scenario};
+use crate::scripted::{paired_cases, scenario_sequence, stratified_counts, AgentKind, Scenario};
 use futures::stream::{self, StreamExt};
 use crate::store::StoreClient;
 use core_types::{Arm, RequestId, CANONICAL_RUNS};
@@ -63,9 +63,9 @@ pub async fn start_load(
     intent_url: &str,
     request: LoadRequest,
 ) -> Result<(), RunnerError> {
-    if request.runs == 0 || request.runs > MAX_LOAD_RUNS {
+    if paired_cases(request.runs).is_none() || request.runs > MAX_LOAD_RUNS {
         return Err(RunnerError::Invalid(format!(
-            "runs must be 1..={MAX_LOAD_RUNS}"
+            "runs must be an even number in 2..={MAX_LOAD_RUNS} (each case runs once on arm A and once on arm B)"
         )));
     }
     if request.issuer != "sim" && request.issuer != "stripe" {
@@ -132,8 +132,11 @@ pub async fn drive(
     // the seeded plan, so the aggregate does not depend on completion order.
     let mut done: BTreeMap<usize, PurchaseOutcome> = BTreeMap::new();
     let mut results = stream::iter(plan.into_iter().enumerate())
-        .map(|(index, (scenario, arm))| async move {
-            (index, run_one(intent, store, request, index, scenario, arm).await)
+        .map(|(index, planned)| async move {
+            (
+                index,
+                run_one(intent, store, request, planned.case, planned.scenario, planned.arm).await,
+            )
         })
         .buffer_unordered(workers);
     while let Some((index, outcome)) = results.next().await {
@@ -159,7 +162,7 @@ async fn run_one(
     intent: &IntentClient,
     store: &StoreClient,
     request: &LoadRequest,
-    index: usize,
+    case: usize,
     scenario: Scenario,
     arm: Arm,
 ) -> PurchaseOutcome {
@@ -207,9 +210,9 @@ async fn run_one(
             .await
         }
         Err(err) => {
-            tracing::warn!(index, error = %err, "simulated purchase was not created");
+            tracing::warn!(case, arm = arm.as_str(), error = %err, "simulated purchase was not created");
             PurchaseOutcome {
-                purchase_id: format!("uncreated-{index}"),
+                purchase_id: format!("uncreated-{case}-{}", arm.as_str()),
                 arm,
                 scenario,
                 complete: false,
