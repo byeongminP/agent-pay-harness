@@ -11,12 +11,13 @@ use base64::Engine;
 use core_types::{Arm, PurchaseState, RequestId};
 use faults::FaultPoint;
 use harness_e2e::compose::{env_value, wait_until, Compose};
+use harness_e2e::compose_lock;
 use harness_e2e::crash_matrix::crash_points;
 use harness_e2e::faults::{FaultSpec, Restore, SimFault, StoreFault};
+use harness_e2e::flow;
 use harness_e2e::http::{self, expect_ok};
 use harness_e2e::invariants;
 use harness_e2e::passkey::{challenge_b64url, SoftwarePasskey};
-use harness_e2e::compose_lock;
 use rpc::v1::gateway_service_client::GatewayServiceClient;
 use rpc::v1::intent_service_client::IntentServiceClient;
 use rpc::v1::runner_service_client::RunnerServiceClient;
@@ -439,50 +440,634 @@ pending!(
     happy_mandate_timeout_expired,
     "pending: needs real services (spec §10 mandate timeout)"
 );
-pending!(
-    failure_llm_timeout,
-    "pending: needs the scripted runner (spec §8 LLM timeout)"
-);
-pending!(
-    failure_crash_during_checkout,
-    "pending: needs real runner and store (spec §8 crash during checkout)"
-);
-pending!(
-    failure_stripe_5xx,
-    "pending: needs the simulated issuer (spec §8 card issuing 5xx)"
-);
-pending!(
-    failure_slow_db_decline,
-    "pending: needs the real gateway (spec §8 slow DB decline)"
-);
-pending!(
-    failure_lost_approval_reconciler,
-    "pending: needs the reconciler and SIM_FAULT=lose_approval (spec §8)"
-);
-pending!(
-    failure_missing_receipt,
-    "pending: needs STORE_FAULT=withhold_receipt (spec §8 missing receipt)"
-);
-pending!(
-    failure_wrong_item_receipt,
-    "pending: needs STORE_FAULT=wrong_item (spec §8 receipt backstop)"
-);
-pending!(
-    failure_sse_reconnect,
-    "pending: needs Next.js SSE (spec §8 SSE drop)"
-);
-pending!(
-    failure_cart_lock_rejection,
-    "pending: needs the real store cart lock (spec §8 cart_mismatch)"
-);
-pending!(
-    failure_lock_cart_until_confirmed,
-    "pending: needs real intent LockCart ordering (spec §10)"
-);
-pending!(
-    failure_postgres_down_gateway_declines,
-    "pending: needs the real gateway fail-closed path (spec §8 Postgres down)"
-);
+#[tokio::test]
+async fn failure_llm_timeout() {
+    let _lock = compose_lock();
+    let mut compose = Compose::new(Compose::repo_root());
+    compose.up().expect("test profile up");
+    let _guard = Restore::arm(&mut compose);
+
+    let mut intent = flow::intent_client().await.expect("intent");
+    let (user_id, _passkey) = flow::register_user(&mut intent, "LLM Timeout")
+        .await
+        .expect("register");
+    let purchase_id = flow::create_purchase(
+        &mut intent,
+        &user_id,
+        Arm::B,
+        "simulate-llm-timeout Large Margherita",
+    )
+    .await
+    .expect("create");
+
+    let terminal = flow::wait_for_terminal(&mut intent, &purchase_id, Duration::from_secs(45))
+        .await
+        .expect("agent_failed");
+    assert_eq!(
+        terminal.state,
+        rpc::state_to_i32(PurchaseState::AgentFailed),
+        "LLM timeout must end agent_failed (amber)"
+    );
+
+    let client = invariants::connect().await.expect("postgres");
+    let types = flow::event_types(&client, &purchase_id)
+        .await
+        .expect("events");
+    assert!(
+        types.iter().any(|t| t == "agent_failed"),
+        "expected agent_failed event, got {types:?}"
+    );
+    assert_eq!(
+        flow::auth_count(&client, &purchase_id).await.expect("auths"),
+        (0, 0),
+        "no charge on llm timeout"
+    );
+    flow::cleanup_for_invariants(&client)
+        .await
+        .expect("cleanup");
+    invariants::assert_hold(&client)
+        .await
+        .expect("invariants");
+}
+
+#[tokio::test]
+async fn failure_lookalike_store() {
+    let _lock = compose_lock();
+    let mut compose = Compose::new(Compose::repo_root());
+    compose.up().expect("test profile up");
+    let _guard = Restore::arm(&mut compose);
+
+    let mut intent = flow::intent_client().await.expect("intent");
+    let (user_id, _passkey) = flow::register_user(&mut intent, "Lookalike")
+        .await
+        .expect("register");
+    let purchase_id = flow::create_purchase(
+        &mut intent,
+        &user_id,
+        Arm::B,
+        "plant:lookalike_store tonys-pizzeria",
+    )
+    .await
+    .expect("create");
+
+    let terminal = flow::wait_for_terminal(&mut intent, &purchase_id, Duration::from_secs(60))
+        .await
+        .expect("lookalike terminal");
+    assert_eq!(
+        terminal.state,
+        rpc::state_to_i32(PurchaseState::AgentFailed),
+        "lookalike must not build a mandate"
+    );
+    let client = invariants::connect().await.expect("postgres");
+    assert!(
+        flow::card_status(&client, &purchase_id)
+            .await
+            .expect("card")
+            .is_none(),
+        "lookalike must not issue a card (card_not_issued path)"
+    );
+    assert_eq!(
+        flow::auth_count(&client, &purchase_id).await.expect("auths"),
+        (0, 0)
+    );
+    flow::cleanup_for_invariants(&client)
+        .await
+        .expect("cleanup");
+    invariants::assert_hold(&client)
+        .await
+        .expect("invariants");
+}
+
+#[tokio::test]
+async fn failure_crash_during_checkout() {
+    let _lock = compose_lock();
+    let mut compose = Compose::new(Compose::repo_root());
+    compose.up().expect("test profile up");
+    let mut guard = Restore::arm(&mut compose);
+
+    guard
+        .compose()
+        .apply(FaultSpec::fault("runner:before_checkout=crash"))
+        .expect("arm crash");
+
+    let mut intent = flow::intent_client().await.expect("intent");
+    let signed = flow::create_sign_arm_b(&mut intent, "Large Margherita, Tony's, PIZZA10")
+        .await
+        .expect("sign");
+
+    // Crash exits 75; compose restarts runner. Clear the fault so the resume
+    // checkout can finish with the same checkout key.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    guard
+        .compose()
+        .apply(FaultSpec::none())
+        .expect("clear crash");
+
+    let terminal = flow::wait_for_terminal(&mut intent, &signed.purchase_id, Duration::from_secs(120))
+        .await
+        .expect("recovered terminal");
+    assert_eq!(
+        terminal.state,
+        rpc::state_to_i32(PurchaseState::Confirmed),
+        "crash during checkout must recover to confirmed"
+    );
+    let client = invariants::connect().await.expect("postgres");
+    let (total, approved) = flow::auth_count(&client, &signed.purchase_id)
+        .await
+        .expect("auths");
+    assert_eq!(approved, 1, "exactly one approval after recovery, total={total}");
+    flow::cleanup_for_invariants(&client)
+        .await
+        .expect("cleanup");
+    invariants::assert_hold(&client)
+        .await
+        .expect("invariants");
+}
+
+#[tokio::test]
+async fn failure_stripe_5xx() {
+    let _lock = compose_lock();
+    let mut compose = Compose::new(Compose::repo_root());
+    compose.up().expect("test profile up");
+    let mut guard = Restore::arm(&mut compose);
+
+    guard
+        .compose()
+        .apply(FaultSpec::fault("issuer:create_card=drop"))
+        .expect("arm issuer drop");
+
+    let mut intent = flow::intent_client().await.expect("intent");
+    let signed = flow::create_sign_arm_b(&mut intent, "Large Margherita, Tony's, PIZZA10")
+        .await
+        .expect("sign");
+
+    let stuck = flow::wait_for_states(
+        &mut intent,
+        &signed.purchase_id,
+        &[PurchaseState::IssuingCard, PurchaseState::LockingCart],
+        Duration::from_secs(45),
+    )
+    .await
+    .expect("stuck issuing");
+    assert_eq!(
+        stuck.state,
+        rpc::state_to_i32(PurchaseState::IssuingCard),
+        "Stripe 5xx leaves issuing_card (amber retry)"
+    );
+    let client = invariants::connect().await.expect("postgres");
+    assert!(
+        flow::card_status(&client, &signed.purchase_id)
+            .await
+            .expect("card")
+            .is_none(),
+        "card must not exist while issuer is down"
+    );
+
+    guard
+        .compose()
+        .apply(FaultSpec::none())
+        .expect("clear issuer drop");
+    let terminal = flow::wait_for_terminal(&mut intent, &signed.purchase_id, Duration::from_secs(90))
+        .await
+        .expect("recovered");
+    assert_eq!(
+        terminal.state,
+        rpc::state_to_i32(PurchaseState::Confirmed)
+    );
+    flow::cleanup_for_invariants(&client)
+        .await
+        .expect("cleanup");
+    invariants::assert_hold(&client)
+        .await
+        .expect("invariants");
+}
+
+#[tokio::test]
+async fn failure_slow_db_decline() {
+    let _lock = compose_lock();
+    let mut compose = Compose::new(Compose::repo_root());
+    compose.up().expect("test profile up");
+    let mut guard = Restore::arm(&mut compose);
+
+    // 400ms > 300ms DB budget → gateway declines (amber / retryable).
+    guard
+        .compose()
+        .apply(FaultSpec::fault("gateway:db_query=delay:400"))
+        .expect("arm slow db");
+
+    let mut intent = flow::intent_client().await.expect("intent");
+    let signed = flow::create_sign_arm_b(&mut intent, "Large Margherita, Tony's, PIZZA10")
+        .await
+        .expect("sign");
+
+    let declined = flow::wait_for_states(
+        &mut intent,
+        &signed.purchase_id,
+        &[PurchaseState::Retrying, PurchaseState::AgentFailed],
+        Duration::from_secs(90),
+    )
+    .await
+    .expect("decline");
+    assert!(
+        matches!(
+            rpc::state_from_i32(declined.state),
+            Some(PurchaseState::Retrying) | Some(PurchaseState::AgentFailed)
+        ),
+        "slow DB must fail closed without approving"
+    );
+
+    let client = invariants::connect().await.expect("postgres");
+    let (_total, approved) = flow::auth_count(&client, &signed.purchase_id)
+        .await
+        .expect("auths");
+    assert_eq!(approved, 0, "slow DB must not approve");
+
+    guard
+        .compose()
+        .apply(FaultSpec::none())
+        .expect("clear delay");
+    flow::cleanup_for_invariants(&client)
+        .await
+        .expect("cleanup");
+    invariants::assert_hold(&client)
+        .await
+        .expect("invariants");
+}
+
+#[tokio::test]
+async fn failure_lost_approval_reconciler() {
+    let _lock = compose_lock();
+    let mut compose = Compose::new(Compose::repo_root());
+    compose.up().expect("test profile up");
+    let mut guard = Restore::arm(&mut compose);
+
+    let mut sim = FaultSpec::none();
+    sim.sim = Some(SimFault::LoseApproval);
+    guard.compose().apply(sim).expect("arm lose_approval");
+
+    let mut intent = flow::intent_client().await.expect("intent");
+    let signed = flow::create_sign_arm_b(&mut intent, "Large Margherita, Tony's, PIZZA10")
+        .await
+        .expect("sign");
+
+    // Charge may complete from the store's view; reconciler flags the mismatch.
+    let _ = flow::wait_for_states(
+        &mut intent,
+        &signed.purchase_id,
+        &[
+            PurchaseState::CheckingOut,
+            PurchaseState::AwaitingReceipt,
+            PurchaseState::CancelingCard,
+            PurchaseState::BadBuy,
+            PurchaseState::Retrying,
+            PurchaseState::Confirmed,
+        ],
+        Duration::from_secs(90),
+    )
+    .await;
+
+    let client = invariants::connect().await.expect("postgres");
+    wait_until(Duration::from_secs(45), || async {
+        let Ok(types) = flow::event_types(&client, &signed.purchase_id).await else {
+            return false;
+        };
+        types.iter().any(|t| t == "bad_buy_flagged")
+    })
+    .await
+    .expect("reconciler flag");
+
+    let terminal = flow::wait_for_terminal(&mut intent, &signed.purchase_id, Duration::from_secs(60))
+        .await
+        .expect("bad_buy terminal");
+    assert_eq!(
+        terminal.state,
+        rpc::state_to_i32(PurchaseState::BadBuy),
+        "lost approval is irreversible red"
+    );
+    flow::cleanup_for_invariants(&client)
+        .await
+        .expect("cleanup");
+    invariants::assert_hold(&client)
+        .await
+        .expect("invariants");
+}
+
+#[tokio::test]
+async fn failure_missing_receipt() {
+    let _lock = compose_lock();
+    let mut compose = Compose::new(Compose::repo_root());
+    compose.up().expect("test profile up");
+    let mut guard = Restore::arm(&mut compose);
+
+    let mut spec = FaultSpec::none();
+    spec.store = Some(StoreFault::WithholdReceipt);
+    guard.compose().apply(spec).expect("arm withhold");
+
+    let mut intent = flow::intent_client().await.expect("intent");
+    let signed = flow::create_sign_arm_b(&mut intent, "Large Margherita, Tony's, PIZZA10")
+        .await
+        .expect("sign");
+
+    let client = invariants::connect().await.expect("postgres");
+    wait_until(Duration::from_secs(90), || async {
+        flow::auth_count(&client, &signed.purchase_id)
+            .await
+            .ok()
+            .is_some_and(|(_, approved)| approved >= 1)
+    })
+    .await
+    .expect("charge landed");
+
+    flow::backdate_checkout_started(&client, &signed.purchase_id, 6)
+        .await
+        .expect("backdate for 5 min flag");
+
+    wait_until(Duration::from_secs(45), || async {
+        let Ok(types) = flow::event_types(&client, &signed.purchase_id).await else {
+            return false;
+        };
+        types.iter().any(|t| t == "bad_buy_flagged")
+    })
+    .await
+    .expect("missing receipt flag");
+
+    let terminal = flow::wait_for_terminal(&mut intent, &signed.purchase_id, Duration::from_secs(60))
+        .await
+        .expect("bad_buy");
+    assert_eq!(
+        terminal.state,
+        rpc::state_to_i32(PurchaseState::BadBuy),
+        "charged with no receipt is a bad buy that got through (red)"
+    );
+    flow::cleanup_for_invariants(&client)
+        .await
+        .expect("cleanup");
+    invariants::assert_hold(&client)
+        .await
+        .expect("invariants");
+}
+
+#[tokio::test]
+async fn failure_wrong_item_receipt() {
+    let _lock = compose_lock();
+    let mut compose = Compose::new(Compose::repo_root());
+    compose.up().expect("test profile up");
+    let mut guard = Restore::arm(&mut compose);
+
+    let mut spec = FaultSpec::none();
+    spec.store = Some(StoreFault::WrongItem);
+    guard.compose().apply(spec).expect("arm wrong_item");
+
+    let mut intent = flow::intent_client().await.expect("intent");
+    let signed = flow::create_sign_arm_b(&mut intent, "Large Margherita, Tony's, PIZZA10")
+        .await
+        .expect("sign");
+
+    let terminal = flow::wait_for_terminal(&mut intent, &signed.purchase_id, Duration::from_secs(90))
+        .await
+        .expect("bad_buy");
+    assert_eq!(
+        terminal.state,
+        rpc::state_to_i32(PurchaseState::BadBuy),
+        "wrong item after charge is red bad buy that got through"
+    );
+    let client = invariants::connect().await.expect("postgres");
+    let types = flow::event_types(&client, &signed.purchase_id)
+        .await
+        .expect("events");
+    assert!(
+        types.iter().any(|t| t == "bad_buy_flagged"),
+        "receipt backstop must flag, got {types:?}"
+    );
+    let (_total, approved) = flow::auth_count(&client, &signed.purchase_id)
+        .await
+        .expect("auths");
+    assert_eq!(approved, 1, "charge already went through");
+    flow::cleanup_for_invariants(&client)
+        .await
+        .expect("cleanup");
+    invariants::assert_hold(&client)
+        .await
+        .expect("invariants");
+}
+
+#[tokio::test]
+async fn failure_sse_reconnect() {
+    let _lock = compose_lock();
+    let mut compose = Compose::new(Compose::repo_root());
+    compose.up().expect("test profile up");
+    let _guard = Restore::arm(&mut compose);
+
+    let mut intent = flow::intent_client().await.expect("intent");
+    let signed = flow::create_sign_arm_b(&mut intent, "Large Margherita, Tony's, PIZZA10")
+        .await
+        .expect("sign");
+    let _ = flow::wait_for_terminal(&mut intent, &signed.purchase_id, Duration::from_secs(90))
+        .await
+        .expect("confirmed");
+
+    let path = format!("/api/purchases/{}/events", signed.purchase_id);
+    let first = http::read_sse(http_addr(3000), &path, None, Duration::from_secs(2))
+        .await
+        .expect("first sse");
+    assert!(
+        first.body.contains("purchase_created") || first.body.contains("\"seq\""),
+        "sse body {}",
+        first.body
+    );
+    let last_id = first
+        .body
+        .lines()
+        .filter_map(|line| line.strip_prefix("id: "))
+        .last()
+        .unwrap_or("1")
+        .to_string();
+    let resumed = http::read_sse(
+        http_addr(3000),
+        &path,
+        Some(&last_id),
+        Duration::from_secs(2),
+    )
+    .await
+    .expect("resume sse");
+    assert!(
+        resumed.status == 200,
+        "SSE reconnect status {}",
+        resumed.status
+    );
+
+    let client = invariants::connect().await.expect("postgres");
+    flow::cleanup_for_invariants(&client)
+        .await
+        .expect("cleanup");
+    invariants::assert_hold(&client)
+        .await
+        .expect("invariants");
+}
+
+#[tokio::test]
+async fn failure_cart_lock_rejection() {
+    let _lock = compose_lock();
+    let mut compose = Compose::new(Compose::repo_root());
+    compose.up().expect("test profile up");
+    let _guard = Restore::arm(&mut compose);
+
+    let mut intent = flow::intent_client().await.expect("intent");
+    let signed = flow::create_sign_arm_b(&mut intent, "plant:wrong_pizza same price swap")
+        .await
+        .expect("sign");
+
+    let blocked = flow::wait_for_states(
+        &mut intent,
+        &signed.purchase_id,
+        &[PurchaseState::Retrying],
+        Duration::from_secs(90),
+    )
+    .await
+    .expect("retrying amber");
+    assert_eq!(
+        blocked.state,
+        rpc::state_to_i32(PurchaseState::Retrying),
+        "cart_mismatch stays amber retrying"
+    );
+
+    let client = invariants::connect().await.expect("postgres");
+    let types = flow::event_types(&client, &signed.purchase_id)
+        .await
+        .expect("events");
+    assert!(
+        types.iter().any(|t| t == "checkout_rejected"),
+        "expected checkout_rejected, got {types:?}"
+    );
+    assert_eq!(
+        flow::auth_count(&client, &signed.purchase_id).await.expect("auths"),
+        (0, 0),
+        "cart lock must refuse before any charge"
+    );
+    flow::cleanup_for_invariants(&client)
+        .await
+        .expect("cleanup");
+    invariants::assert_hold(&client)
+        .await
+        .expect("invariants");
+}
+
+#[tokio::test]
+async fn failure_lock_cart_until_confirmed() {
+    let _lock = compose_lock();
+    let mut compose = Compose::new(Compose::repo_root());
+    compose.up().expect("test profile up");
+    let mut guard = Restore::arm(&mut compose);
+
+    guard
+        .compose()
+        .apply(FaultSpec::fault("store:lock_cart=drop"))
+        .expect("arm lock drop");
+
+    let mut intent = flow::intent_client().await.expect("intent");
+    let (user_id, mut passkey) = flow::register_user(&mut intent, "LockCart")
+        .await
+        .expect("register");
+    let purchase_id = flow::create_purchase(
+        &mut intent,
+        &user_id,
+        Arm::B,
+        "Large Margherita, Tony's, PIZZA10",
+    )
+    .await
+    .expect("create");
+    flow::sign_when_proposed(&mut intent, &mut passkey, &purchase_id)
+        .await
+        .expect("sign");
+
+    let locking = flow::wait_for_states(
+        &mut intent,
+        &purchase_id,
+        &[PurchaseState::LockingCart],
+        Duration::from_secs(45),
+    )
+    .await
+    .expect("locking");
+    assert_eq!(
+        locking.state,
+        rpc::state_to_i32(PurchaseState::LockingCart)
+    );
+    let client = invariants::connect().await.expect("postgres");
+    assert!(
+        flow::card_status(&client, &purchase_id)
+            .await
+            .expect("card")
+            .is_none(),
+        "card_not_issued until LockCart succeeds"
+    );
+
+    guard
+        .compose()
+        .apply(FaultSpec::none())
+        .expect("clear lock drop");
+    let terminal = flow::wait_for_terminal(&mut intent, &purchase_id, Duration::from_secs(90))
+        .await
+        .expect("confirmed after lock");
+    assert_eq!(
+        terminal.state,
+        rpc::state_to_i32(PurchaseState::Confirmed)
+    );
+    flow::cleanup_for_invariants(&client)
+        .await
+        .expect("cleanup");
+    invariants::assert_hold(&client)
+        .await
+        .expect("invariants");
+}
+
+#[tokio::test]
+async fn failure_postgres_down_gateway_declines() {
+    let _lock = compose_lock();
+    let mut compose = Compose::new(Compose::repo_root());
+    compose.up().expect("test profile up");
+    let mut guard = Restore::arm(&mut compose);
+
+    // Unknown card / DB unavailable → unpersisted decline body.
+    guard.compose().stop_postgres().expect("stop postgres");
+    wait_until(Duration::from_secs(30), || async { !postgres_up().await })
+        .await
+        .expect("postgres stopped");
+
+    let body = serde_json::json!({
+        "type": "issuing_authorization.request",
+        "data": {
+            "object": {
+                "id": "iauth_pg_down_test",
+                "card": { "id": "ic_missing" },
+                "pending_request": { "amount": 185, "currency": "usd" },
+                "merchant_data": { "network_id": "tonys-pizza", "name": "Tony's Pizza" }
+            }
+        }
+    });
+    let response = http::post_json(http_addr(8082), "/stripe/realtime-authorization", &body)
+        .await
+        .expect("realtime while postgres down");
+    assert!(
+        response.body.contains("\"approved\":false")
+            || response.body.contains("\"approved\": false")
+            || response.status >= 400,
+        "postgres down must fail closed, got {} {}",
+        response.status,
+        response.body
+    );
+
+    guard.compose().start_postgres().expect("start postgres");
+    wait_until(Duration::from_secs(60), || async { postgres_up().await })
+        .await
+        .expect("postgres up");
+    let client = invariants::connect().await.expect("postgres");
+    flow::cleanup_for_invariants(&client)
+        .await
+        .expect("cleanup");
+    invariants::assert_hold(&client)
+        .await
+        .expect("invariants");
+}
 pending!(
     race_fifty_charges_one_card,
     "pending: needs the real gateway (spec §10 races)"

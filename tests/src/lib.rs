@@ -8,6 +8,7 @@
 pub mod compose;
 pub mod crash_matrix;
 pub mod faults;
+pub mod flow;
 pub mod http;
 pub mod invariants;
 pub mod passkey;

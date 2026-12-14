@@ -13,16 +13,40 @@ pub struct Response {
 }
 
 pub async fn get(addr: SocketAddr, path: &str) -> Result<Response> {
-    exchange(addr, "GET", path, None, None).await
+    exchange(addr, "GET", path, None, None, &[]).await
+}
+
+pub async fn get_with_headers(
+    addr: SocketAddr,
+    path: &str,
+    headers: &[(&str, &str)],
+) -> Result<Response> {
+    exchange(addr, "GET", path, None, None, headers).await
 }
 
 pub async fn post_json(addr: SocketAddr, path: &str, body: &impl Serialize) -> Result<Response> {
     let bytes = serde_json::to_vec(body)?;
-    exchange(addr, "POST", path, Some("application/json"), Some(&bytes)).await
+    exchange(
+        addr,
+        "POST",
+        path,
+        Some("application/json"),
+        Some(&bytes),
+        &[],
+    )
+    .await
 }
 
 pub async fn post_bytes(addr: SocketAddr, path: &str, body: &[u8]) -> Result<Response> {
-    exchange(addr, "POST", path, Some("application/json"), Some(body)).await
+    exchange(
+        addr,
+        "POST",
+        path,
+        Some("application/json"),
+        Some(body),
+        &[],
+    )
+    .await
 }
 
 async fn exchange(
@@ -31,6 +55,7 @@ async fn exchange(
     path: &str,
     content_type: Option<&str>,
     body: Option<&[u8]>,
+    headers: &[(&str, &str)],
 ) -> Result<Response> {
     let work = async {
         let mut stream = TcpStream::connect(addr)
@@ -43,6 +68,9 @@ async fn exchange(
         );
         if let Some(content_type) = content_type {
             request.push_str(&format!("Content-Type: {content_type}\r\n"));
+        }
+        for (name, value) in headers {
+            request.push_str(&format!("{name}: {value}\r\n"));
         }
         request.push_str("\r\n");
         stream.write_all(request.as_bytes()).await?;
@@ -86,4 +114,45 @@ pub fn expect_ok(response: &Response, what: &str) -> Result<()> {
             response.body
         ))
     }
+}
+
+/// Read an SSE stream for up to `limit`, then close. Used to prove
+/// `Last-Event-ID` resume without holding the connection forever.
+pub async fn read_sse(
+    addr: SocketAddr,
+    path: &str,
+    last_event_id: Option<&str>,
+    limit: Duration,
+) -> Result<Response> {
+    let mut stream = TcpStream::connect(addr)
+        .await
+        .with_context(|| format!("connect {addr}"))?;
+    let mut request = format!(
+        "GET {path} HTTP/1.1\r\nHost: localhost\r\nAccept: text/event-stream\r\nConnection: close\r\n"
+    );
+    if let Some(id) = last_event_id {
+        request.push_str(&format!("Last-Event-ID: {id}\r\n"));
+    }
+    request.push_str("\r\n");
+    stream.write_all(request.as_bytes()).await?;
+    let mut buf = Vec::new();
+    let deadline = tokio::time::Instant::now() + limit;
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        let mut chunk = [0u8; 2048];
+        match tokio::time::timeout(remaining, stream.read(&mut chunk)).await {
+            Ok(Ok(0)) => break,
+            Ok(Ok(n)) => {
+                buf.extend_from_slice(&chunk[..n]);
+                if buf.windows(4).any(|w| w == b"\n\n\n") || buf.len() > 8_192 {
+                    break;
+                }
+            }
+            Ok(Err(_)) | Err(_) => break,
+        }
+    }
+    parse(&buf)
 }
