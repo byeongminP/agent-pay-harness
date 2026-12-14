@@ -335,6 +335,7 @@ impl PurchaseService {
                         progressed,
                     })
                 } else {
+                    // Card issue is driven by `drive::run` after resume returns.
                     db::clear_lease(&tx, purchase_id, &self.config.lease_owner).await?;
                     tx.commit().await?;
                     Ok(ResumeResult {
@@ -342,6 +343,25 @@ impl PurchaseService {
                         progressed: false,
                     })
                 }
+            }
+            PurchaseState::CardIssued
+            | PurchaseState::CheckingOut
+            | PurchaseState::Retrying => {
+                tx.commit().await?;
+                let purchase = self.ensure_checkout_runner(purchase_id).await?;
+                Ok(ResumeResult {
+                    progressed: true,
+                    purchase,
+                })
+            }
+            PurchaseState::AwaitingReceipt | PurchaseState::CancelingCard => {
+                // Receipt post and card cancel are owned by the runner / drive loop.
+                db::clear_lease(&tx, purchase_id, &self.config.lease_owner).await?;
+                tx.commit().await?;
+                Ok(ResumeResult {
+                    purchase: row.record(),
+                    progressed: false,
+                })
             }
             _ => {
                 db::clear_lease(&tx, purchase_id, &self.config.lease_owner).await?;
@@ -505,6 +525,53 @@ impl PurchaseService {
         tx.commit().await?;
         if let Err(err) = self.runner.start_purchase(request).await {
             tracing::warn!(purchase_id = %purchase_id, error = %err, "runner start failed");
+        }
+        let mut client = self.pool.get().await?;
+        let tx = client.transaction().await?;
+        db::clear_lease(&tx, purchase_id, &self.config.lease_owner).await?;
+        tx.commit().await?;
+        Ok(record)
+    }
+
+    /// Re-attach the runner after a crash once the card is ready for checkout.
+    async fn ensure_checkout_runner(
+        &self,
+        purchase_id: &PurchaseId,
+    ) -> Result<PurchaseRecord, PurchaseError> {
+        let mut client = self.pool.get().await?;
+        let tx = client.transaction().await?;
+        let row = db::require_row(db::fetch_purchase(&tx, purchase_id.as_str(), true).await?)?;
+        if !matches!(
+            row.state,
+            PurchaseState::CardIssued | PurchaseState::CheckingOut | PurchaseState::Retrying
+        ) {
+            tx.commit().await?;
+            return Ok(row.record());
+        }
+        let created = db::event_payload(
+            &tx,
+            purchase_id,
+            EventType::PurchaseCreated,
+            row.attempt_no.max(1),
+            None,
+        )
+        .await?;
+        let prompt = created.as_ref().map(prompt_from).unwrap_or_default();
+        let request = RunnerRequest {
+            purchase_id: purchase_id.as_str().to_string(),
+            arm: row.arm,
+            prompt,
+            simulated: row.simulated,
+        };
+        self.write_state(&tx, &row, row.state, true).await?;
+        let record = row.record();
+        tx.commit().await?;
+        if let Err(err) = self.runner.start_purchase(request).await {
+            tracing::warn!(
+                purchase_id = %purchase_id,
+                error = %err,
+                "checkout runner start failed"
+            );
         }
         let mut client = self.pool.get().await?;
         let tx = client.transaction().await?;
@@ -990,7 +1057,7 @@ impl PurchaseService {
         .await?;
         let record = row.record();
         tx.commit().await?;
-        hit(faults::FaultPoint::AfterCardRequested).await?;
+        // Q108: I3 hits `after:card_requested` immediately before create_card.
         Ok(record)
     }
 

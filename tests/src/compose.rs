@@ -102,6 +102,25 @@ impl Compose {
         Ok(text.trim().to_string())
     }
 
+    /// Recent logs for one service (compose project).
+    pub fn logs(&self, service: &str, tail: usize) -> Result<String> {
+        self.output([
+            "logs",
+            "--no-color",
+            "--tail",
+            &tail.to_string(),
+            service,
+        ])
+        .with_context(|| format!("logs for {service}"))
+    }
+
+    /// True when a service recently printed `FAULT crash at <point>`.
+    pub fn saw_crash(&self, service: &str, point: &str) -> Result<bool> {
+        let logs = self.logs(service, 400)?;
+        let needle = format!("FAULT crash at {point}");
+        Ok(logs.contains(&needle))
+    }
+
     fn run<const N: usize>(&self, args: [&str; N]) -> Result<()> {
         let output = self
             .command(args)

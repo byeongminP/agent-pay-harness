@@ -1,6 +1,7 @@
-//! Move purchases the state machine left in `issuing_card` or `canceling_card`.
+//! Move purchases the state machine left in non-terminal states after a crash.
 
 use core_types::PurchaseState;
+use faults::FaultPoint;
 use std::time::Duration;
 
 use crate::cards::CardBroker;
@@ -22,6 +23,10 @@ async fn tick(
 ) -> Result<(), crate::purchase::PurchaseError> {
     let ids = purchases.list_sweep_candidates(50).await?;
     for id in ids {
+        if let Err(dropped) = faults::hit(FaultPoint::AfterSweepClaimed).await {
+            tracing::warn!(purchase_id = %id, error = %dropped, "sweep claim dropped");
+            continue;
+        }
         let _ = purchases.resume(&id).await;
         let row = match purchases.get_purchase(&id).await {
             Ok(row) => row,
