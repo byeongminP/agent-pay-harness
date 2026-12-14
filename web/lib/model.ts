@@ -41,13 +41,17 @@ export type ScenarioRow = {
 };
 
 export type LoadSnapshot = {
-  phase: "running" | "done";
+  phase: "idle" | "running" | "done";
   unprotectedBad: string;
   protectedBad: string;
   unprotectedMeta: string;
   protectedMeta: string;
   rows: ScenarioRow[];
   runsLabel?: string;
+  runId?: string;
+  /** Live failures keyed by UI scenario id (promo, wrong, …). */
+  failuresByScenario?: Record<string, FailureLog[]>;
+  live?: boolean;
 };
 
 export type FailureLog = {
@@ -60,6 +64,8 @@ export type FailureLog = {
   explanation: string;
   approved?: string;
   blocked?: string;
+  irreversible?: boolean;
+  scenario?: string;
 };
 
 export type ScreenModel = {

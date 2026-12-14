@@ -3,8 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { CANNED_PROMPT } from "@/lib/canned.mjs";
 import type { PurchaseEvent } from "@/lib/events";
-import { doneLoad, modelForScreen, runningLoad } from "@/lib/fixtures";
-import type { ScreenModel } from "@/lib/model";
+import { doneLoad, modelForScreen } from "@/lib/fixtures";
+import { emptyRunningSnapshot } from "@/lib/load";
+import type { LoadSnapshot, PurchaseCard, ScreenModel } from "@/lib/model";
 import { PasskeyError, requestAssertion } from "@/lib/passkey";
 import { cardFromEvents, transcriptFromEvents } from "@/lib/transcript";
 import { ulid } from "@/lib/ulid";
@@ -35,6 +36,68 @@ export function Harness({ screen }: { screen: string }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  useEffect(() => {
+    if (state.showExample) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch("/api/purchases");
+        if (!res.ok || cancelled) return;
+        const body = (await res.json()) as {
+          purchases?: Array<{ purchaseId: string; title: string; amountLabel: string; statusLabel: string; tone: string }>;
+        };
+        const cards: PurchaseCard[] = (body.purchases ?? []).map((row) => ({
+          id: row.purchaseId,
+          title: row.title,
+          amount: row.amountLabel,
+          status: row.statusLabel,
+          tone: (row.tone as PurchaseCard["tone"]) || "a",
+          outline: row.statusLabel.startsWith("Blocked")
+            ? "blk"
+            : row.statusLabel === "Bad buy"
+              ? "bad"
+              : undefined,
+        }));
+        if (!cancelled && cards.length) {
+          setState((current) => ({ ...current, purchases: cards, showExample: false }));
+        }
+      } catch {
+        /* keep fixtures / live cards */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [state.showExample, followId]);
+
+  useEffect(() => {
+    if (state.view !== "load" || !state.load.runId || state.load.phase !== "running") return;
+    const runId = state.load.runId;
+    let cancelled = false;
+    const tick = async () => {
+      try {
+        const res = await fetch(`/api/load-runs?runId=${encodeURIComponent(runId)}`);
+        if (!res.ok || cancelled) return;
+        const body = (await res.json()) as { snapshot?: LoadSnapshot };
+        if (!body.snapshot || cancelled) return;
+        setState((current) => ({
+          ...current,
+          load: body.snapshot!,
+          showExample: false,
+          loadNotice: null,
+        }));
+      } catch {
+        /* keep last snapshot */
+      }
+    };
+    void tick();
+    const timer = window.setInterval(() => void tick(), 1500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [state.view, state.load.runId, state.load.phase]);
 
   useEffect(() => {
     if (!followId) return;
@@ -127,14 +190,27 @@ export function Harness({ screen }: { screen: string }) {
 
   async function onRun() {
     if (state.load.phase === "running") return;
-    setState((current) => ({ ...current, load: runningLoad, logScenario: null, openFailure: null, loadNotice: null }));
+    const seedRuns = 100;
+    setState((current) => ({
+      ...current,
+      load: { ...emptyRunningSnapshot(seedRuns), runId: undefined },
+      logScenario: null,
+      openFailure: null,
+      loadNotice: null,
+      showExample: false,
+    }));
     try {
       const res = await fetch("/api/load-runs", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ runs: 10000, seed: 1 }),
+        body: JSON.stringify({ runs: seedRuns, seed: 1 }),
       });
       if (!res.ok) throw new Error("load");
+      const body = (await res.json()) as { runId: string; runs: number };
+      setState((current) => ({
+        ...current,
+        load: { ...emptyRunningSnapshot(body.runs), runId: body.runId },
+      }));
     } catch {
       setState((current) => ({
         ...current,
@@ -248,7 +324,7 @@ export function Harness({ screen }: { screen: string }) {
           }
         />
       )}
-      {state.showExample || state.view === "load" ? <div className="ex">Example</div> : null}
+      {state.showExample && !state.load.live ? <div className="ex">Example</div> : null}
     </div>
   );
 }
