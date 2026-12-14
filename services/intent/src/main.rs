@@ -130,11 +130,11 @@ async fn main() -> ExitCode {
     );
     let rpc = IntentRpc::new(auth, purchases.clone(), cards.clone());
     let gateway_grpc = env_or("GATEWAY_GRPC_URL", "http://gateway:50052");
-    let decisions = match GatewayDecisions::connect(&gateway_grpc, pool.clone()).await {
-        Ok(decisions) => Arc::new(decisions) as Arc<dyn eventlog::DecisionSource>,
+    let decisions = match wait_gateway_decisions(&gateway_grpc, pool.clone()).await {
+        Ok(decisions) => decisions,
         Err(err) => {
-            eprintln!("gateway decisions: {err}");
-            return ExitCode::from(1);
+            eprintln!("gateway decisions: {err}; reconciler will see no auths");
+            Arc::new(eventlog::NoDecisions) as Arc<dyn eventlog::DecisionSource>
         }
     };
     let event_log = match PgEventLog::connect(&database_url).await {
@@ -247,6 +247,25 @@ async fn wait_runner(url: &str) -> Result<GrpcRunner, String> {
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
             Err(err) => return Err(err.to_string()),
+        }
+    }
+}
+
+async fn wait_gateway_decisions(
+    url: &str,
+    pool: deadpool_postgres::Pool,
+) -> Result<Arc<dyn eventlog::DecisionSource>, String> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        match GatewayDecisions::connect(url, pool.clone()).await {
+            Ok(decisions) => {
+                return Ok(Arc::new(decisions) as Arc<dyn eventlog::DecisionSource>);
+            }
+            Err(err) if tokio::time::Instant::now() < deadline => {
+                tracing::warn!(error = %err, "waiting for gateway decisions");
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            Err(err) => return Err(err),
         }
     }
 }

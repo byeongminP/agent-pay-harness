@@ -340,6 +340,7 @@ fn apply_env(cmd: &mut Command, name: &str) {
                 "http://127.0.0.1:8082/stripe/realtime-authorization",
             )
             .env("GATEWAY_WEBHOOK_URL", "http://127.0.0.1:8082/stripe/webhook")
+            .env("GATEWAY_GRPC_URL", "http://127.0.0.1:50152")
             .env("STORE_HTTP_URL", "http://127.0.0.1:8084")
             .env("STORE_GRPC_URL", "http://127.0.0.1:50054")
             .env("RUNNER_GRPC_URL", "http://127.0.0.1:50053")
