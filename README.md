@@ -23,7 +23,7 @@ Example: a user signs a $1.85 cart for a Tony's Pizza Margherita with promo PIZZ
 
 The signed CartMandate borrows from [AP2](https://github.com/google-agentic-commerce/AP2), the Agent Payments Protocol Google announced in September 2025. AP2 uses signed mandates (Intent, Cart and Payment) as verifiable proof of what the user authorized. This project takes the cart mandate idea and adds a store cart lock, a capped single-use card and a gateway check. It is a separate design inspired by AP2.
 
-Result, from [baselines/load-seed1.json](baselines/load-seed1.json): 500 cases, each run on both arms (scripted agent, simulated issuer, seed 1). Of 200 planted mistakes, arm A let 134 through and arm B let 0. Neither arm blocked a clean purchase. Types and RPC contracts are in [CONTRACTS.md](CONTRACTS.md).
+Result, from [baselines/load-seed1.json](baselines/load-seed1.json): 500 cases, each run on both arms (scripted agent, simulated issuer, seed 1). Of 200 planted mistakes, arm A let 134 through and arm B let 0. Neither arm blocked a clean purchase.
 
 ## Architecture
 
@@ -156,8 +156,6 @@ Scenarios, grouped by type. Most also run the SQL invariant checks at the end.
 - Health endpoints respond. The invariant queries catch planted bad rows. Fault flags reach each service.
 - `ListPurchases` and a short load run work through the RPCs.
 
-`lock_cart_ordering` is marked `#[ignore]` because the cart lock call dropped scenario above covers it.
-
 ## Load benchmark
 
 With the stack up, `scripts/run-baseline.sh` runs a seeded batch, rewrites `baselines/load-seed1.json` and exits non-zero if arm B lets any bad purchase through.
@@ -174,7 +172,6 @@ With the stack up, `scripts/run-baseline.sh` runs a seeded batch, rewrites `base
   curl -fsS -X POST http://127.0.0.1:3000/api/load-runs -H 'content-type: application/json' \
     -d '{"runs":100,"seed":1,"agent":"scripted","issuer":"stripe"}'
   ```
-- **Weekly cheap-model batch.** `LLM_API_KEY=... scripts/weekly-cheap-model.sh` runs 1000 LLM-agent runs and exits immediately if the key is unset.
 
 ## Repository layout
 
@@ -185,7 +182,7 @@ web/        Next.js app: UI, API routes, gRPC clients
 proto/      protobuf definitions
 migrations/ Postgres schemas, roles, tables (applied on first boot)
 tests/      end-to-end tests and invariant SQL
-scripts/    run-local.sh, run-baseline.sh, weekly-cheap-model.sh
+scripts/    run-local.sh, run-baseline.sh
 deploy/     Dockerfile, OpenTelemetry collector config, test compose file
 baselines/  load benchmark result
 docs/       wireframes

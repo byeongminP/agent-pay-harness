@@ -864,16 +864,6 @@ async fn postgres_up() -> bool {
     }
 }
 
-macro_rules! pending {
-    ($name:ident, $reason:literal) => {
-        #[tokio::test]
-        #[ignore = $reason]
-        async fn $name() {
-            panic!($reason);
-        }
-    };
-}
-
 #[tokio::test]
 async fn failure_llm_timeout() {
     let _lock = compose_lock();
@@ -2049,11 +2039,6 @@ async fn forged_arm_or_cart_id() {
         open.body
     );
 }
-
-pending!(
-    lock_cart_ordering,
-    "covered by failure_lock_cart_until_confirmed (store:lock_cart=drop: no card until the lock is recorded, then one lock and the card)"
-);
 
 /// Spec §10 idempotency (2): replay writes. Create is sent several times with one
 /// request_id, sign is replayed with the same assertion, and nothing is duplicated.
