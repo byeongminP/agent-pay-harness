@@ -1,5 +1,5 @@
 import { usePresence } from "./presence";
-import { ShieldOff, ShieldOn } from "./icons";
+import { px, ShieldOff, ShieldOn } from "./icons";
 
 export function InfoPane({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { mounted, leaving } = usePresence(open, 200);
@@ -10,6 +10,11 @@ export function InfoPane({ open, onClose }: { open: boolean; onClose: () => void
       <div className="pane" role="dialog" aria-label="Agent Pay Harness">
         <div className="ph">
           <h2>Agent Pay Harness</h2>
+          <button className="pclose" type="button" aria-label="Close info" onClick={onClose}>
+            <svg style={px(16)} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden>
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
         </div>
         <div className="info-sec">
           <h3>What happened</h3>

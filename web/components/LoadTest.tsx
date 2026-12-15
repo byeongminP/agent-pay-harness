@@ -83,6 +83,14 @@ export function LoadTest({
               onToggle={() => onFailure(index)}
             />
           ))}
+          <div className="rph">
+            <span>Failures</span>
+            <button className="rclose" type="button" aria-label="Close failure log" onClick={() => onScenario(logScenario)}>
+              <svg style={px(16)} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden>
+                <path d="M6 6l12 12M18 6L6 18" />
+              </svg>
+            </button>
+          </div>
         </div>
       ) : null}
     </>

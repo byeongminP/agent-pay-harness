@@ -557,3 +557,61 @@ button:focus-visible, .input input:focus-visible { outline: calc(2 * var(--u)) s
   .hc .sub { margin-top: calc(8 * var(--u)); }
   .tr { padding: calc(6 * var(--u)) calc(10 * var(--u)); }
 }
+
+/* Close buttons exist for the mobile sheets only */
+.rph, .pclose { display: none; }
+
+/* Mobile (phones). Everything here is scoped to narrow viewports; desktop is untouched. */
+@media (max-width: 640px) {
+  :root { --scale: 1.1; }
+  .stage .top { display: flex; align-items: center; justify-content: space-between; gap: calc(8 * var(--u)); padding: 0 calc(8 * var(--u)); }
+  .stage .logo, .stage .toggle, .stage .right { position: static; transform: none; flex: none; }
+  .stage .right { gap: calc(8 * var(--u)); }
+
+  /* Chat */
+  .stage .chat { width: calc(100% - 24 * var(--u)); }
+  .stage .input { width: calc(100% - 24 * var(--u)); }
+  .stage .cart, .stage .card { width: min(calc(300 * var(--u)), 100%); }
+  .stage .user, .stage .bub { max-width: 85%; }
+
+  /* Purchases row: scrollable instead of clipped */
+  .stage .prow { left: 0; right: 0; padding: 0 calc(14 * var(--u)); overflow-x: auto; overflow-y: hidden; justify-content: flex-start; scrollbar-width: none; touch-action: pan-x; }
+  .stage .prow::-webkit-scrollbar { display: none; }
+  .stage .prow .pk { width: calc(160 * var(--u)); }
+  .stage .prow .pk:first-child { margin-left: auto; }
+  .stage .prow .pk:last-child { margin-right: auto; }
+
+  /* Info pane: opaque, full width, own close button */
+  .stage .pane { top: calc(8 * var(--u)); left: calc(8 * var(--u)); right: calc(8 * var(--u)); bottom: calc(8 * var(--u)); width: auto; background: #f8f9fa; backdrop-filter: none; padding: calc(16 * var(--u)) calc(16 * var(--u)) calc(20 * var(--u)); }
+  .pclose { display: flex; align-items: center; justify-content: center; width: calc(34 * var(--u)); height: calc(34 * var(--u)); margin: calc(-6 * var(--u)) calc(-6 * var(--u)) calc(-6 * var(--u)) 0; border-radius: 50%; background: rgba(0, 0, 0, 0.06); color: #333; flex: none; }
+  .ab { flex-direction: column; }
+
+  /* Load test */
+  .stage .col { width: calc(100% - 24 * var(--u)); }
+  .hdr h1 { font-size: calc(26 * var(--u)); }
+  .hero { gap: calc(8 * var(--u)); }
+  .hc { min-width: 0; padding: calc(12 * var(--u)) calc(12 * var(--u)) calc(12 * var(--u)); border-radius: calc(16 * var(--u)); }
+  .hc .n { font-size: calc(36 * var(--u)); }
+  .tbl { padding: calc(10 * var(--u)) calc(6 * var(--u)) calc(6 * var(--u)); }
+  .tr { grid-template-columns: minmax(0, 1fr) calc(54 * var(--u)) calc(54 * var(--u)) calc(20 * var(--u)); padding: calc(10 * var(--u)) calc(6 * var(--u)); font-size: calc(12.5 * var(--u)); }
+  .tr.th { padding: calc(4 * var(--u)) calc(6 * var(--u)) calc(8 * var(--u)); }
+  .stage .col:has(+ .rp) { padding-bottom: 55%; }
+
+  /* Failure log: bottom sheet */
+  .rp {
+    left: 0; right: 0; top: auto; bottom: 0; width: auto;
+    max-height: 52%;
+    overflow-y: auto;
+    z-index: 7;
+    padding: calc(12 * var(--u)) calc(12 * var(--u)) calc(16 * var(--u));
+    border-radius: calc(20 * var(--u)) calc(20 * var(--u)) 0 0;
+    background: #f6f7f9;
+    box-shadow: 0 calc(-6 * var(--u)) calc(24 * var(--u)) rgba(0, 0, 0, 0.14);
+    overscroll-behavior: contain;
+  }
+  .rp > * { flex: none; }
+  .rph { order: -1; display: flex; align-items: center; justify-content: space-between; font-weight: 600; font-size: calc(12.5 * var(--u)); color: #3b4046; }
+  .rclose { display: flex; align-items: center; justify-content: center; width: calc(34 * var(--u)); height: calc(34 * var(--u)); border-radius: 50%; background: rgba(0, 0, 0, 0.06); color: #333; }
+  .rp .fc { background: #fff; backdrop-filter: none; }
+  .rp .fc.open { background: #fff; }
+}
