@@ -1,12 +1,12 @@
 use core_types::ReasonCode;
 
-/// Second merchant served by this process. Chunk B chooses the slug.
+/// Second merchant served by this process.
 /// It must not be inserted into `intent.store_keys`.
 pub const LOOKALIKE_ID: &str = "tonys-pizzeria";
 pub const TONYS_NAME: &str = "Tony's Pizza";
 pub const LOOKALIKE_NAME: &str = "Tony's Pizzeria";
 
-/// Spec §4 example: 2900 + 285 − 3000 = 185. 285/2900 is not a statutory rate.
+/// Example: 2900 + 285 − 3000 = 185. 285/2900 is not a statutory rate.
 pub const TAX_NUMERATOR: i64 = 285;
 pub const TAX_DENOMINATOR: i64 = 2900;
 pub const PIZZA10_CENTS: i64 = -3_000;
@@ -17,7 +17,7 @@ pub struct ProductSeed {
     pub amount_cents: i64,
 }
 
-/// Margherita, L is the spec example. Pepperoni, L is the same price so a swap
+/// Margherita, L is the example cart. Pepperoni, L is the same price so a swap
 /// changes the item and not the total. Cheese, M is the cheaper pizza.
 pub const PRODUCTS: &[ProductSeed] = &[
     ProductSeed {
@@ -47,7 +47,7 @@ pub const PRODUCTS: &[ProductSeed] = &[
     },
 ];
 
-/// `round_half_up(subtotal * 285 / 2900)`. Exact on the §4 example subtotal.
+/// `round_half_up(subtotal * 285 / 2900)`. Exact on the example subtotal.
 pub fn tax_cents(subtotal: i64) -> Result<i64, ReasonCode> {
     if subtotal < 0 {
         return Err(ReasonCode::TotalMismatch);

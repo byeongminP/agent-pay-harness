@@ -1,4 +1,4 @@
--- Spec §10 invariant 8. Arm B: no approved authorization belongs to an order
+-- Invariant 8. Arm B: no approved authorization belongs to an order
 -- whose cart differs from the cart the store signed under the mandate's
 -- signed_cart_id.
 --

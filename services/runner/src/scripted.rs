@@ -1,5 +1,5 @@
 //! Deterministic agent. Failure tests and the load benchmark use this path,
-//! never the LLM (spec §10, §11).
+//! never the LLM.
 
 use crate::error::RunnerError;
 use core_types::{CartBody, CartItem, Currency, MerchantId, Promo, TONYS_PIZZA};
@@ -143,7 +143,7 @@ pub enum Retry {
 }
 
 /// Cart-lock refusal policy. Same-price and cheaper swaps stay refused so the
-/// amber outcome in spec §10 remains visible. Promo and injected mistakes, and
+/// amber outcome remains visible. Promo and injected mistakes, and
 /// a missing lock, may be retried with the signed cart on a higher attempt.
 pub fn after_cart_lock(scenario: Scenario, attempt_no: u32, reason: &str) -> Retry {
     if attempt_no >= MAX_CHECKOUT_ATTEMPTS {

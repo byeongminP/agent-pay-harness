@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-//! Sandboxed purchase runner (spec §6, §8, §11, §13 chunk F).
+//! Sandboxed purchase runner.
 //!
 //! The process browses with chromiumoxide, proposes a store-signed cart, and
 //! checks out with the checkout key and `purchase_id` only. It never sends an

@@ -1,4 +1,4 @@
-# Real intent / gateway / runner / store binaries for compose (Wave 1).
+# Real intent / gateway / runner / store binaries for compose.
 FROM rust:1.100-bookworm AS build
 WORKDIR /src
 COPY rust-toolchain.toml Cargo.toml Cargo.lock ./

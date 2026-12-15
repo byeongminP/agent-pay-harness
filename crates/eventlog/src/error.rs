@@ -14,11 +14,11 @@ pub enum EventLogError {
     BadEventTypeName,
     #[error("final status is empty or invalid")]
     BadStatus,
-    #[error("stored event type {0} is not in the frozen set")]
+    #[error("stored event type {0} is not a known value")]
     UnknownEventType(String),
-    #[error("stored purchase state {0} is not in the frozen set")]
+    #[error("stored purchase state {0} is not a known value")]
     UnknownState(String),
-    #[error("stored arm {0} is not in the frozen set")]
+    #[error("stored arm {0} is not a known value")]
     UnknownArm(String),
     #[error("attempt_no {0} is out of range")]
     BadAttempt(i32),

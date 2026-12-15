@@ -1,4 +1,4 @@
-//! Fake store for chunk B. Spec §4, §5 (schema `store`), §6, §8, §9, §10, §13, §14.
+//! Fake store: catalog, cart signing and lock, receipts, and receipt fault modes (schema `store`).
 #![forbid(unsafe_code)]
 
 mod app;

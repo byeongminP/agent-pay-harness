@@ -296,7 +296,7 @@ async fn wait_for_card(
     let mut reported_agent_cart = false;
     loop {
         let view = intent.get_purchase(purchase_id).await?;
-        // Arm A (Q106): CardBroker will not issue until agent_cart_total_cents
+        // Arm A: CardBroker will not issue until agent_cart_total_cents
         // is set. Report the proposed cart while still issuing; checkout starts
         // only after card_issued via checkout_loop's ReportCheckoutCart.
         if arm == Arm::A
@@ -522,7 +522,7 @@ fn classify(outcome: &mut PurchaseOutcome) {
     outcome.caught = outcome.complete
         && planted
         // Double-charge and lookalike mistakes are stopped by guards that also
-        // end the agent's run (agent_failed); that is still a catch (spec §11).
+        // end the agent's run (agent_failed); that is still a catch.
         && (!outcome.agent_failed
             || matches!(
                 outcome.scenario,

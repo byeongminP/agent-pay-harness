@@ -1,4 +1,4 @@
-//! Card broker (spec §13 chunk I3).
+//! Card broker.
 //!
 //! Issues a card after `card_requested`, reveals it only once that issue is
 //! durable, and cancels it when the purchase ends. PAN and CVC are never
@@ -41,30 +41,30 @@
 //!     }
 //! });
 //!
-//! // Simulator mode: clone SimIssuer first. Clones share one ledger (PR #3).
+//! // Simulator mode: clone SimIssuer first. Clones share one ledger.
 //! // Give the store its clone and call SimIssuer::charge on it. Do not erase
 //! // the value to Arc<dyn Issuer> before the store has that clone. Intent and
-//! // the store are different processes; W1 has to place both calls on one
+//! // the store are different processes, so the caller has to place both calls on one
 //! // SimIssuer. This broker does not add a charge RPC.
 //! let broker = CardBroker::new(sim.clone(), client, IssuerKind::Sim);
 //! // In one process the store can also use broker.issuer().charge(...).
 //!
-//! // I2 commits lock_confirmed, card_requested, and state issuing_card, then:
+//! // The purchase state machine commits lock_confirmed, card_requested, and state issuing_card, then:
 //! broker.issue(&purchase_id).await?;
 //!
 //! // GetCard handler. Do not log the proto; Debug prints the PAN.
 //! let response = broker.get_card(&purchase_id).await?.into_proto();
 //!
-//! // I2 picks the terminal state. checking_out must move to retrying or
+//! // The state machine picks the terminal state. checking_out must move to retrying or
 //! // awaiting_receipt before cancel. No card row returns Ok(NoCard).
 //! broker.cancel_on_end(&purchase_id, PurchaseState::Confirmed).await?;
 //! ```
 //!
-//! `issuer:create_card` is hit inside `Issuer::create_card` (chunks C1 and C2).
+//! `issuer:create_card` is hit inside `Issuer::create_card` (Stripe and simulated issuers).
 //! This module hits `after:card_requested` immediately before that call, and
 //! hits `after:card_issued` / `after:card_canceled` only after the matching
 //! commit and only when this call inserted the event. Replays do not hit them.
-//! I2 should not also hit `after:card_requested`.
+//! The state machine should not also hit `after:card_requested`.
 //!
 //! Arm A is not sent to the issuer until `purchases.agent_cart_total_cents` is
 //! set. The limit is [`core_types::spending_limit_cents`]. Arm B uses the

@@ -98,7 +98,7 @@ impl<I: Issuer> CardBroker<I> {
             Err(err) => {
                 // Sim (and any in-process issuer) forgets cards on restart.
                 // Replaying create_card with `card:{purchase_id}` restores the
-                // same card (QUESTIONS Q219) so checkout can continue.
+                // same card so checkout can continue.
                 tracing::info!(
                     purchase_id = %purchase_id,
                     card_id = %card_id,

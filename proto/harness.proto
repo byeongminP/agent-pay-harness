@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package harness.v1;
 
-// Frozen by Wave 0. Field numbers do not change without a contract-change PR.
+// Field numbers must not change once published.
 // Servers reject ARM_UNSPECIFIED and PURCHASE_STATE_UNSPECIFIED.
 
 enum Arm {
@@ -77,7 +77,7 @@ message CreatePurchaseRequest {
   string prompt = 4;
   bool simulated = 5;
   // When true, intent does not call StartPurchase. The load runner drives the
-  // purchase itself (W3). Interactive creates leave this false.
+  // purchase itself. Interactive creates leave this false.
   bool defer_runner = 6;
 }
 
@@ -228,7 +228,7 @@ message ListPurchasesRequest {
 
 message PurchaseSummary {
   Purchase purchase = 1;
-  // Latest event payload_json.ui fields the web list uses (Q95).
+  // Latest event payload_json.ui fields the web list uses.
   string title = 2;
   string amount_label = 3;
   string status_label = 4;
@@ -241,7 +241,7 @@ message ListPurchasesResponse {
 }
 
 // Completes awaiting_signature for a simulated purchase without WebAuthn.
-// Real (non-simulated) purchases must use SignMandate. W3 load runner only.
+// Real (non-simulated) purchases must use SignMandate. Used by the load runner only.
 message ApproveSimulatedRequest {
   string purchase_id = 1;
   string signed_cart_id = 2;

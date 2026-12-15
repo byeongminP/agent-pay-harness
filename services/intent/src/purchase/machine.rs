@@ -2,7 +2,7 @@ use super::error::PurchaseError;
 use core_types::PurchaseState;
 
 /// Every state write goes through here. The legal edges are
-/// [`PurchaseState::can_transition`] (frozen in core-types).
+/// [`PurchaseState::can_transition`] (defined in core-types).
 pub(crate) fn change(from: PurchaseState, to: PurchaseState) -> Result<(), PurchaseError> {
     if from == to || from.can_transition(to) {
         Ok(())

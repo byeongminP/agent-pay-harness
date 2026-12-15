@@ -1,5 +1,5 @@
 //! Internal HTTP outcomes the runner reports when a purchase stops without a
-//! receipt. Not part of the frozen gRPC surface; same pattern as `/internal/charge`.
+//! receipt. Not part of the gRPC surface; same pattern as `/internal/charge`.
 
 use axum::extract::State;
 use axum::http::StatusCode;

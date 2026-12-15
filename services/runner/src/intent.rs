@@ -64,7 +64,7 @@ impl IntentClient {
     }
 
     /// Intent owns `agent_failed`. The runner reports through the internal HTTP
-    /// path so the frozen gRPC surface stays untouched.
+    /// path so the gRPC surface stays untouched.
     pub async fn report_agent_failed(
         &self,
         purchase_id: &PurchaseId,

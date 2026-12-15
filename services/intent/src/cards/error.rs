@@ -73,8 +73,8 @@ impl CardError {
     /// True when the purchase was left in place and a later call can succeed.
     ///
     /// `Rejected` and `IssuerMismatch` are not retryable: the same request fails
-    /// again. Chunk I2 decides when `issuing_card` or `canceling_card` becomes
-    /// `agent_failed`. `MandateExpired` is not retryable either; I2 moves an
+    /// again. The purchase state machine decides when `issuing_card` or `canceling_card` becomes
+    /// `agent_failed`. `MandateExpired` is not retryable either; the state machine moves an
     /// unissued purchase to `expired`.
     pub fn is_retryable(&self) -> bool {
         matches!(

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Seeded scripted + sim-issuer baseline. Writes baselines/load-seed1.json.
-# Spec §11. Committed size is the seed run we can finish in CI (default 1000 runs = 500 paired cases, ~1 min).
+# Committed size is the seed run we can finish in CI (default 1000 runs = 500 paired cases, ~1 min).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

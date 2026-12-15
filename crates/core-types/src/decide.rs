@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 /// Inputs to the pure decide function. The gateway enforces the 1.5s deadline
 /// around the call. This trait does not read the clock except through `now`.
 ///
-/// Required policy, implemented by chunk A:
+/// Required policy:
 /// - Fail closed when the data an arm needs is missing.
 /// - `prior_approval_exists` declines (double charge). The unique index is the backstop.
 /// - `card_status` other than `active` declines.

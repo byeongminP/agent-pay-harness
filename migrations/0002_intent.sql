@@ -39,8 +39,7 @@ CREATE TABLE intent.purchases (
     )),
     attempt_no integer NOT NULL DEFAULT 1 CHECK (attempt_no >= 1),
     simulated boolean NOT NULL DEFAULT false,
-    -- Source for intent.card_mandates.agent_cart_total_cents. Not in the §5 column list;
-    -- the view requires it.
+    -- Source for intent.card_mandates.agent_cart_total_cents. The view requires it.
     agent_cart_total_cents bigint,
     lease_owner text,
     lease_until timestamptz,

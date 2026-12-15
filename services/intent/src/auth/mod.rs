@@ -1,7 +1,7 @@
-//! Users and passkeys for the intent service (spec §5, §6, §13 chunk I1).
+//! Users and passkeys for the intent service.
 //!
 //! Register and login use `webauthn-rs` passkey ceremonies. Ceremony state is
-//! held in memory, keyed by user id, because the frozen schema has no table for
+//! held in memory, keyed by user id, because the schema has no table for
 //! it. A restart drops in-flight ceremonies; finish then fails closed.
 
 mod error;
@@ -72,7 +72,7 @@ fn env_or(key: &str, default: &str) -> Result<String, AuthError> {
     }
 }
 
-/// Fields of a mandate assertion. These match `PasskeyAssertion` and Q13.
+/// Fields of a mandate assertion. These match `PasskeyAssertion`.
 pub struct Assertion<'a> {
     pub credential_id: &'a str,
     pub authenticator_data: &'a [u8],

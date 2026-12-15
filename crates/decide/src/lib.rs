@@ -1,7 +1,7 @@
 //! Pure charge decision for the Agent Pay Harness.
 //!
-//! Spec §6 (what the gateway compares), §11 (one charge shape per planted
-//! mistake), and §13 chunk A. The gateway owns the 1.5s deadline and the
+//! The gateway compares the charge with the mandate; there is one charge shape per
+//! planted mistake. The gateway owns the 1.5s deadline and the
 //! database read. This crate does not read a clock, the network, or Postgres.
 //!
 //! [`decide`] is the policy. [`Policy`] implements [`Decide`] by calling it

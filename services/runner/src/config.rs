@@ -74,7 +74,7 @@ pub fn env_or(name: &str, default: &str) -> String {
 
 /// Prefer `INTENT_HTTP_URL`. Otherwise rewrite `INTENT_GRPC_URL`'s port 50051 →
 /// 8081 so compose (`http://intent:50051`) reaches intent HTTP without a
-/// frozen compose env change.
+/// compose env change.
 fn intent_http_url_from_env() -> String {
     if let Some(explicit) = non_empty("INTENT_HTTP_URL") {
         return explicit;

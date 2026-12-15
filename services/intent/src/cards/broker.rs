@@ -8,7 +8,7 @@ use super::db;
 use super::error::CardError;
 use super::model::{IssuerKind, Snapshot};
 
-/// Card broker. `I` is the frozen [`core_types::Issuer`].
+/// Card broker. `I` is a [`core_types::Issuer`].
 ///
 /// In simulator mode, construct this with a clone of the same `SimIssuer` the
 /// store uses for `charge`. `SimIssuer` clones share one in-memory ledger.

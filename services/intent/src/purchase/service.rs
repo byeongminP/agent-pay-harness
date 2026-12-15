@@ -468,7 +468,7 @@ impl PurchaseService {
         }
     }
 
-    /// Runner gives up. `created` has no frozen edge to `agent_failed`.
+    /// Runner gives up. `created` has no edge to `agent_failed`.
     pub async fn mark_agent_failed(
         &self,
         purchase_id: &PurchaseId,
@@ -1323,7 +1323,6 @@ impl PurchaseService {
         .await?;
         let record = row.record();
         tx.commit().await?;
-        // Q108: I3 hits `after:card_requested` immediately before create_card.
         Ok(record)
     }
 
@@ -1374,7 +1373,7 @@ impl PurchaseService {
     ) -> Result<PurchaseRecord, PurchaseError> {
         let mut row =
             db::require_row(db::fetch_purchase(tx, input.purchase_id.as_str(), true).await?)?;
-        // Arm A (Q106): persist agent_cart_total_cents while still issuing so
+        // Arm A: persist agent_cart_total_cents while still issuing so
         // CardBroker can create the card. Do not start checkout until card_issued.
         if input.attempt_no == row.attempt_no && row.state == PurchaseState::IssuingCard {
             return self.persist_agent_cart(tx, &mut row, input.body.total_cents).await;

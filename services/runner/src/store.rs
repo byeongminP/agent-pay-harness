@@ -1,6 +1,6 @@
 //! Store HTTP client. Checkout never carries an arm or a signed cart id.
 //! `POST /v1/carts` is how the runner asks the store to sign a cart. That
-//! route is not in the frozen proto; a 404 falls back to the canned Tony's
+//! route is not in the proto; a 404 falls back to the canned Tony's
 //! cart when the body matches it.
 
 use crate::checkout::{decode, encode};
@@ -27,7 +27,7 @@ impl StoreClient {
 
     pub async fn sign_cart(&self, planned: &PlannedCart) -> Result<SignedCart, RunnerError> {
         let url = join(&self.base, "/v1/carts");
-        // Store `SignRequest` takes `promo_code` (QUESTIONS / chunk B). Sending
+        // Store `SignRequest` takes `promo_code` on the store side. Sending
         // the priced `promo` object is ignored by serde and drops PIZZA10.
         let payload = serde_json::json!({
             "merchant_id": planned.merchant_id,

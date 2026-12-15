@@ -1,4 +1,4 @@
-//! Durability for the Agent Pay Harness (spec §7, §9, §13 chunk D).
+//! Durability for the Agent Pay Harness.
 //!
 //! Write the event before the side effect. Idempotency keys come from
 //! `core_types` (`purchase_id`, `attempt_no`, or an external id). The intent
@@ -6,7 +6,7 @@
 //! event, and runs the reconciler. Async Stripe webhooks go through
 //! `gateway.processed_webhooks`.
 //!
-//! Frozen timing, from `core_types`: sweep 10s, lease TTL 45s, renew 15s.
+//! Timing, from `core_types`: sweep 10s, lease TTL 45s, renew 15s.
 //!
 //! `PgEventLog` and `SweepLoop` use the `intent_app` role. `PgInbox` uses
 //! `gateway_app`. Gateway decisions enter the reconciler through

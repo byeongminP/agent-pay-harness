@@ -76,8 +76,8 @@ pub struct ReconcilePass {
 
 /// Issuer final statuses that contradict an approval, or confirm a decline.
 ///
-/// `webhook_timeout` and `webhook_error` are mismatches when we approved
-/// (spec §15). `pending` and `closed` are not decisive on their own.
+/// `webhook_timeout` and `webhook_error` are mismatches when we approved.
+/// `pending` and `closed` are not decisive on their own.
 const ISSUER_REJECTED: &[&str] = &["declined", "reversed", "webhook_error", "webhook_timeout"];
 const ISSUER_APPROVED: &[&str] = &["approved", "webhook_approved"];
 

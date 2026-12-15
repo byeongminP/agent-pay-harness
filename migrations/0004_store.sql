@@ -13,7 +13,7 @@ CREATE TABLE store.promo_codes (
     PRIMARY KEY (merchant_id, code)
 );
 
--- Immutable after insert. Chunk B must not UPDATE this table.
+-- Immutable after insert. The store service must not UPDATE this table.
 CREATE TABLE store.signed_carts (
     signed_cart_id text PRIMARY KEY,
     merchant_id text NOT NULL,

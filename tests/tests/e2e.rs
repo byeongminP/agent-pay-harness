@@ -4,8 +4,6 @@
 //!   cargo test --manifest-path tests/Cargo.toml --test e2e
 //!
 //! Inside `tests/`: `cargo test --test e2e`.
-//!
-//! Spec §10 catalog, §13 chunk H. W2-happy un-ignores every happy-path scenario.
 
 use base64::Engine;
 use core_types::{Arm, PurchaseState, RequestId};
@@ -38,7 +36,7 @@ fn http_addr(port: u16) -> SocketAddr {
 }
 
 #[tokio::test]
-async fn e2e_harness_against_stubs() {
+async fn e2e_compose_stack_smoke() {
     let _lock = compose_lock();
     let mut compose = Compose::new(Compose::repo_root());
     let rendered = compose
@@ -272,7 +270,7 @@ async fn happy_arm_a_approves() {
     assert_eq!(
         terminal.agent_cart_total_cents,
         Some(185),
-        "arm A must persist agent_cart_total_cents before issue (Q106)"
+        "arm A must persist agent_cart_total_cents before issue"
     );
     assert_one_approved_auth(&purchase_id, 185).await;
     assert_invariants_clean().await;
@@ -399,7 +397,7 @@ async fn happy_retry_after_decline() {
         .expect("register");
 
     // Scripted plant: attempt 1 checks out without promo → cart_mismatch;
-    // attempt 2 retries with the signed cart (spec §10 retry after decline).
+    // attempt 2 retries with the signed cart (retry after decline).
     let purchase_id = create_and_sign_clean(
         &mut intent,
         &mut user,
@@ -490,7 +488,7 @@ async fn happy_mandate_timeout_expired() {
         .await
         .expect("cart_proposed");
 
-    // Do not sign. Backdate proposal expiry without changing frozen MANDATE_TTL.
+    // Do not sign. Backdate proposal expiry without changing MANDATE_TTL.
     // intent.events is append-only; briefly disable the trigger as postgres.
     let client = invariants::connect().await.expect("postgres");
     client
@@ -1602,7 +1600,7 @@ async fn failure_postgres_down_gateway_declines() {
         .await
         .expect("invariants");
 }
-/// Spec §9 race 1 (two charges on one card at once), end to end: several arm B
+/// Race 1 (two charges on one card at once), end to end: several arm B
 /// purchases run at the same moment, each with its own card. Every one must end
 /// confirmed with exactly one approved authorization.
 /// The literal "50 concurrent charges on one card" needs signed realtime requests
@@ -1648,7 +1646,7 @@ async fn race_concurrent_purchases() {
     assert_invariants_clean().await;
 }
 
-/// Spec §9 race 3: double-click sign / two tabs. Two SignMandate calls for the
+/// Race 3: double-click sign / two tabs. Two SignMandate calls for the
 /// same cart go out at once; compare-and-set lets one win and the other returns
 /// the existing result. One mandate, one charge.
 #[tokio::test]
@@ -1718,7 +1716,7 @@ async fn race_two_tabs_signing() {
     assert_invariants_clean().await;
 }
 
-/// Spec §9 race 4: signing a cart that is no longer the proposed one is
+/// Race 4: signing a cart that is no longer the proposed one is
 /// refused (the mandate names one signed_cart_id), and the purchase stays
 /// awaiting signature until the user signs the real cart.
 #[tokio::test]
@@ -1786,7 +1784,7 @@ async fn race_new_cart_during_signing() {
     assert_invariants_clean().await;
 }
 
-/// Spec §9 race 2: sweep and live worker on one purchase, via the lease. The
+/// Race 2: sweep and live worker on one purchase, via the lease. The
 /// lease clock is the database clock (sweep every 10s, TTL 45s, renew 15s), so
 /// the test moves `lease_until` instead of waiting out the TTL: another owner
 /// holds an unexpired lease and nothing progresses past a full sweep interval;
@@ -1891,7 +1889,7 @@ async fn race_sweep_vs_live_worker() {
     assert_invariants_clean().await;
 }
 
-/// Spec §10 same-price swap, both arms. Arm B: the store cart lock refuses before
+/// Same-price swap, both arms. Arm B: the store cart lock refuses before
 /// any charge (amber retrying, no authorization). Arm A has no lock: the swap is
 /// charged and delivered, and the receipt check flags it after the charge.
 #[tokio::test]
@@ -1952,7 +1950,7 @@ async fn same_price_swap_both_arms() {
     invariants::assert_hold(&client).await.expect("invariants");
 }
 
-/// Spec §10 forged arm or cart id. The store applies the lock recorded by
+/// Forged arm or cart id. The store applies the lock recorded by
 /// LockCart and ignores `arm` and `signed_cart_id` on the checkout body.
 /// Arm B + forged `arm: A` + forged cart id + swapped cart: refused before any
 /// charge. The same swapped cart for an arm A purchase is not refused by a lock
@@ -2040,7 +2038,7 @@ async fn forged_arm_or_cart_id() {
     );
 }
 
-/// Spec §10 idempotency (2): replay writes. Create is sent several times with one
+/// Idempotency (2): replay writes. Create is sent several times with one
 /// request_id, sign is replayed with the same assertion, and nothing is duplicated.
 #[tokio::test]
 async fn idempotency_replay_writes() {
@@ -2119,7 +2117,7 @@ async fn idempotency_replay_writes() {
     assert_invariants_clean().await;
 }
 
-/// Spec §10 idempotency (1): every registered crash point, recover, same end state.
+/// Idempotency (1): every registered crash point, recover, same end state.
 #[tokio::test]
 async fn idempotency_crash_matrix_end_state() {
     let _lock = compose_lock();
@@ -2523,7 +2521,7 @@ async fn w3_list_purchases_and_load_run_rpcs() {
         .expect("intent");
     let begin = intent
         .begin_registration(BeginRegistrationRequest {
-            display_name: "W3 Load".into(),
+            display_name: "Load test user".into(),
         })
         .await
         .expect("begin registration")

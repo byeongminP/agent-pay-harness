@@ -1,4 +1,4 @@
-/// Store receipt fault modes from spec §10. Separate from `FAULT=`.
+/// Store receipt fault modes. Separate from `FAULT=`.
 ///
 /// One mode at a time. Applied only after a checkout has passed the cart lock
 /// and is about to be stored as a charge. Rejections are not rewritten.

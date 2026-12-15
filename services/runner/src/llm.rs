@@ -202,7 +202,7 @@ pub fn cache_key(model: &str, system: &str, user: &str) -> String {
     hex::encode(hasher.finalize())
 }
 
-/// Step retries from spec §8. `LLM_STEP_RETRIES` is three retries after the
+/// Step retries. `LLM_STEP_RETRIES` is three retries after the
 /// first try, capped by the caller's run timeout.
 pub fn max_step_attempts() -> u32 {
     LLM_STEP_RETRIES.saturating_add(1)

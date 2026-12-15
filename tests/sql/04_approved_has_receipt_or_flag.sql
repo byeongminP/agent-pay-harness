@@ -1,4 +1,4 @@
--- Spec §10 invariant 4. Every approved charge has a receipt or a red flag.
+-- Invariant 4. Every approved charge has a receipt or a red flag.
 -- A receipt row counts (match or mismatch). A red flag is purchase state
 -- bad_buy, or an event of type bad_buy_flagged. No time grace.
 SELECT a.authorization_id::text, a.purchase_id::text

@@ -155,7 +155,7 @@ pub fn parse_webhook(body: &[u8]) -> Result<WebhookEvent, ()> {
     let (authorization_id, status) = if let Some(object) = object {
         let authorization_id = authorization_id(object).filter(|id| valid_opaque_id(id));
         // Prefer request_history webhook fallback reasons so the reconciler can
-        // treat lost approvals as decision mismatches (Q29 / Q37 / §15).
+        // treat lost approvals as decision mismatches.
         let status = fallback_reason(object)
             .or_else(|| text(object.get("status")));
         (authorization_id, status)

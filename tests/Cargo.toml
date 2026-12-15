@@ -5,7 +5,7 @@ name = "harness-e2e"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "Agent Pay Harness end-to-end test harness (spec §10, §13 chunk H)"
+description = "Agent Pay Harness end-to-end test harness"
 
 [dependencies]
 anyhow = "1"

@@ -1,7 +1,7 @@
 //! Durability sweep: claim with leases, resume, then issue/cancel cards.
 //!
-//! Spec §7 (startup sweep + reconciler), §9 (sweep vs live worker). Timing is
-//! frozen: interval 10s, lease TTL 45s, renew 15s.
+//! Runs at startup and on an interval, then reconciles. The sweep and the live
+//! worker exclude each other with the lease. Timing: interval 10s, lease TTL 45s, renew 15s.
 
 use std::sync::Arc;
 

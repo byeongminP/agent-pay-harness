@@ -1,6 +1,6 @@
 //! Live worker: claim a lease, resume, then issue/cancel cards.
 //!
-//! Spec §9: sweep and live worker exclude each other with `lease_owner` /
+//! Sweep and live worker exclude each other with `lease_owner` /
 //! `lease_until`. This loop is the fast path (200ms) for `issuing_card` and
 //! `canceling_card` after the live sign path leaves a purchase there.
 

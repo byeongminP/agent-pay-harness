@@ -35,7 +35,7 @@ impl<I: Issuer> CardBroker<I> {
     /// Legal only along `PurchaseState::can_transition` into `canceling_card`
     /// and from there to `terminal`. `checking_out` and `issuing_card` have no
     /// edge into `canceling_card`; this returns [`CardError::WrongState`] and
-    /// leaves the card active. No card row is a successful no-op so I2 can end
+    /// leaves the card active. No card row is a successful no-op so the purchase state machine can end
     /// an unissued purchase without `card_canceled`.
     ///
     /// The issuer call happens after `canceling_card` is committed. The status

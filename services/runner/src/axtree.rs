@@ -1,5 +1,4 @@
 //! Shrink a Chrome accessibility tree before it is sent to a model.
-//! Spec §11: the page is reduced to the accessibility tree.
 
 #[derive(Debug, Clone)]
 pub struct AxSnap {

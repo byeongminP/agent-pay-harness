@@ -1,8 +1,8 @@
-//! Purchase state machine for intent chunk I2.
+//! Purchase state machine for the intent service.
 //!
-//! Spec §4 CartMandate, §6 signing and `LockCart`, §7 event-before-action,
-//! §8 expiry and receipt mismatch, §9 compare-and-set, §13 chunk I2.
-//! Builds on the frozen `PurchaseState` edges, idempotency keys, and JCS hash.
+//! Covers the CartMandate, signing and `LockCart`, event-before-action,
+//! expiry and receipt mismatch, and compare-and-set transitions.
+//! Builds on the `PurchaseState` edges, idempotency keys, and JCS hash in core-types.
 
 mod db;
 mod error;

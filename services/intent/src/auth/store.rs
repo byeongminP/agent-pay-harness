@@ -6,7 +6,7 @@ use super::error::AuthError;
 /// One row of `intent.passkey_credentials`.
 ///
 /// `public_key` is the UTF-8 JSON of a webauthn-rs `Passkey`, not a bare COSE
-/// key. The frozen table has no other column for the attestation and flags the
+/// key. The table has no other column for the attestation and flags the
 /// library needs in order to verify a later assertion. `sign_count` is the
 /// counter the clone check reads, and it is written in the same statement as
 /// `public_key`.
@@ -19,8 +19,8 @@ pub struct CredentialRecord {
 
 /// Persistence for `intent.users` and `intent.passkey_credentials`.
 ///
-/// Chunk D's event log is not used here. Registration and login are not
-/// purchase events, and C0 did not publish a durability trait.
+/// The event log is not used here. Registration and login are not
+/// purchase events.
 #[async_trait]
 pub trait AuthStore: Send + Sync {
     async fn insert_user(&self, user_id: &str, display_name: &str) -> Result<(), AuthError>;

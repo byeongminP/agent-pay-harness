@@ -1,4 +1,4 @@
-# Compose test profile (spec §10, §13 chunk H).
+# Compose test profile.
 #
 # No Toxiproxy. Faults are environment on the four Rust processes:
 #   FAULT=<point>=<action>[,...]   crash / drop / delay:<ms>

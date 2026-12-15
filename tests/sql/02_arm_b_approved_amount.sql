@@ -1,4 +1,4 @@
--- Spec §10 invariant 2. Arm B: every approved amount equals the mandate total.
+-- Invariant 2. Arm B: every approved amount equals the mandate total.
 -- A missing mandate on an approved arm B charge is a violation.
 SELECT
     a.authorization_id::text,

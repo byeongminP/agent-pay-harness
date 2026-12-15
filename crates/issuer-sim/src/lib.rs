@@ -1,13 +1,13 @@
 #![forbid(unsafe_code)]
 
-//! Simulated issuer (spec §13 chunk C2).
+//! Simulated issuer.
 //!
-//! [`SimIssuer`] implements the frozen [`core_types::Issuer`] trait. [`SimIssuer::charge`]
+//! [`SimIssuer`] implements the [`core_types::Issuer`] trait. [`SimIssuer::charge`]
 //! is the card-network call the store makes: it posts an `issuing_authorization.request`
 //! event to the gateway and then the async `created` / `updated` events. PAN and CVC
 //! stay in memory and out of logs, traces, and webhook bodies.
 //!
-//! Readings the spec left open are noted inline where they apply.
+//! Choices where the design left room are noted inline where they apply.
 
 mod config;
 mod crypto;
