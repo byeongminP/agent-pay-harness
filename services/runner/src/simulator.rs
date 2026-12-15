@@ -147,7 +147,15 @@ pub async fn drive(
             tracing::warn!(run_id = %run_id, error = %err, "could not save load progress");
         }
     }
-    progress_from(&done, true)
+    let final_progress = progress_from(&done, true);
+    if final_progress.incomplete_runs > 0 {
+        tracing::error!(
+            run_id = %run_id,
+            incomplete_runs = final_progress.incomplete_runs,
+            "load run had incomplete runs (infrastructure errors); tallies exclude them"
+        );
+    }
+    final_progress
 }
 
 /// One case: its arm A and arm B purchases run concurrently.
@@ -233,6 +241,7 @@ async fn run_one(
                 arm,
                 scenario,
                 complete: false,
+                infra_error: true,
                 agent_failed: false,
                 charges: 0,
                 planted_charged: false,
@@ -252,8 +261,12 @@ pub fn progress_from(outcomes: &BTreeMap<usize, PurchaseOutcome>, finished: bool
     let mut arm_a_false_blocks = 0i64;
     let mut arm_b_bad_through = 0i64;
     let mut arm_b_false_blocks = 0i64;
+    let mut incomplete_runs = 0i64;
     let mut groups: BTreeMap<(&'static str, &'static str), (i64, i64)> = BTreeMap::new();
-    for outcome in outcomes.values() {
+    // A run that hit an infrastructure error (or never completed) is not scored as
+    // caught or missed: it is counted here and left out of every tally.
+    let is_incomplete = |o: &PurchaseOutcome| o.infra_error || !o.complete;
+    for outcome in outcomes.values().filter(|o| !is_incomplete(o)) {
         let entry = groups
             .entry((outcome.scenario.as_str(), outcome.arm.as_str()))
             .or_insert((0, 0));
@@ -272,11 +285,13 @@ pub fn progress_from(outcomes: &BTreeMap<usize, PurchaseOutcome>, finished: bool
             }
         }
     }
+    incomplete_runs += outcomes.values().filter(|o| is_incomplete(o)).count() as i64;
     // Last interesting planted outcomes for the load logs pane (UI shows 5).
     let interesting: Vec<(&usize, &PurchaseOutcome)> = outcomes
         .iter()
         .filter(|(_, o)| {
-            o.scenario != Scenario::Clean
+            !is_incomplete(o)
+                && o.scenario != Scenario::Clean
                 && (o.bad_through || o.caught || o.saw_rejection || o.agent_failed)
         })
         .collect();
@@ -299,6 +314,7 @@ pub fn progress_from(outcomes: &BTreeMap<usize, PurchaseOutcome>, finished: bool
         arm_a_false_blocks,
         arm_b_bad_through,
         arm_b_false_blocks,
+        incomplete_runs,
         per_scenario,
         last_failures: failures,
         finished,

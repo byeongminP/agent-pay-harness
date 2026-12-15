@@ -134,6 +134,7 @@ type RawLoadRun = {
   armAFalseBlocks?: string | number;
   armBBadThrough?: string | number;
   armBFalseBlocks?: string | number;
+  incompleteRuns?: string | number;
   perScenarioJson?: string;
   lastFailures?: RawLoadFailure[];
   startedAt?: string;
@@ -375,6 +376,7 @@ export type LoadRunView = {
   armAFalseBlocks: number;
   armBBadThrough: number;
   armBFalseBlocks: number;
+  incompleteRuns: number;
   perScenarioJson: string;
   lastFailures: Array<{
     purchaseId: string;
@@ -408,6 +410,7 @@ function mapLoadRun(raw: RawLoadRun): LoadRunView {
     armAFalseBlocks: num(raw.armAFalseBlocks),
     armBBadThrough: num(raw.armBBadThrough),
     armBFalseBlocks: num(raw.armBFalseBlocks),
+    incompleteRuns: num(raw.incompleteRuns),
     perScenarioJson: raw.perScenarioJson ?? "[]",
     lastFailures: (raw.lastFailures ?? []).map((f) => ({
       purchaseId: f.purchaseId ?? "",

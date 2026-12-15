@@ -339,6 +339,7 @@ message LoadRun {
   string finished_at = 14;
   bool finished = 15;
   string fault_profile = 16;
+  int64 incomplete_runs = 17;
 }
 
 message GetLoadRunRequest {

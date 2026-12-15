@@ -24,6 +24,9 @@ pub struct PurchaseOutcome {
     pub arm: Arm,
     pub scenario: Scenario,
     pub complete: bool,
+    /// Infrastructure error (create/propose/approve/read failed for a reason the
+    /// scenario does not plant). Such a run is reported as incomplete, never scored.
+    pub infra_error: bool,
     pub agent_failed: bool,
     pub charges: u32,
     pub planted_charged: bool,
@@ -67,6 +70,7 @@ pub async fn run_purchase(
         arm,
         scenario,
         complete: false,
+        infra_error: false,
         agent_failed: false,
         charges: 0,
         planted_charged: false,
@@ -90,6 +94,7 @@ pub async fn run_purchase(
         Ok(view) => view,
         Err(err) => {
             tracing::warn!(purchase_id = %purchase_id, error = %err, "could not read purchase");
+            outcome.infra_error = true;
             outcome.agent_failed = !err.is_transport();
             outcome.complete = outcome.agent_failed;
             classify(&mut outcome);
@@ -164,6 +169,7 @@ pub async fn run_purchase(
             }
             Err(err) => {
                 tracing::warn!(purchase_id = %purchase_id, error = %err, "propose cart failed");
+            outcome.infra_error = true;
                 outcome.agent_failed = !err.is_transport();
                 outcome.complete = outcome.agent_failed;
                 classify(&mut outcome);
@@ -180,6 +186,7 @@ pub async fn run_purchase(
                 .await
             {
                 tracing::warn!(purchase_id = %purchase_id, error = %err, "simulated approval failed");
+                outcome.infra_error = true;
                 outcome.agent_failed = !err.is_transport();
                 outcome.complete = outcome.agent_failed;
                 classify(&mut outcome);
@@ -210,6 +217,7 @@ pub async fn run_purchase(
         Ok(ready) => ready,
         Err(err) => {
             tracing::warn!(purchase_id = %purchase_id, error = %err, "card wait failed");
+            outcome.infra_error = !matches!(err, RunnerError::AgentFailed(_));
             outcome.agent_failed = matches!(err, RunnerError::AgentFailed(_));
             outcome.complete = outcome.agent_failed;
             classify(&mut outcome);
@@ -232,6 +240,7 @@ pub async fn run_purchase(
         Ok(card) => card,
         Err(err) => {
             tracing::warn!(purchase_id = %purchase_id, error = %err, "get card failed");
+            outcome.infra_error = true;
             outcome.complete = matches!(err, RunnerError::IntentRejected(_));
             outcome.agent_failed = outcome.complete;
             classify(&mut outcome);

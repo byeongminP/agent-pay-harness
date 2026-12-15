@@ -52,6 +52,7 @@ pub struct RunProgress {
     pub arm_a_false_blocks: i64,
     pub arm_b_bad_through: i64,
     pub arm_b_false_blocks: i64,
+    pub incomplete_runs: i64,
     pub per_scenario: Vec<ScenarioTally>,
     pub last_failures: Vec<FailureDetail>,
     pub finished: bool,
@@ -69,6 +70,7 @@ pub struct LoadRunRow {
     pub arm_a_false_blocks: i64,
     pub arm_b_bad_through: i64,
     pub arm_b_false_blocks: i64,
+    pub incomplete_runs: i64,
     pub per_scenario_json: String,
     pub last_failures: Vec<FailureDetail>,
     pub started_at: String,
@@ -181,6 +183,7 @@ impl Db {
                      arm_b_false_blocks = $5,
                      per_scenario = $6::text::jsonb,
                      last_failure_ids = $7::text::jsonb,
+                     incomplete_runs = $9,
                      finished_at = CASE WHEN $8 THEN now() ELSE finished_at END
                  WHERE run_id = $1",
                 &[
@@ -192,6 +195,7 @@ impl Db {
                     &per_scenario,
                     &failures,
                     &progress.finished,
+                    &progress.incomplete_runs,
                 ],
             )
             .await
@@ -207,7 +211,7 @@ impl Db {
                         arm_a_bad_through, arm_a_false_blocks,
                         arm_b_bad_through, arm_b_false_blocks,
                         per_scenario::text, last_failure_ids::text,
-                        started_at, finished_at, fault_profile
+                        started_at, finished_at, fault_profile, incomplete_runs
                  FROM runner.load_runs WHERE run_id = $1",
                 &[&run_id],
             )
@@ -225,7 +229,7 @@ impl Db {
                         arm_a_bad_through, arm_a_false_blocks,
                         arm_b_bad_through, arm_b_false_blocks,
                         per_scenario::text, last_failure_ids::text,
-                        started_at, finished_at, fault_profile
+                        started_at, finished_at, fault_profile, incomplete_runs
                  FROM runner.load_runs
                  ORDER BY started_at DESC
                  LIMIT $1",
@@ -268,6 +272,9 @@ fn map_run_row(row: &tokio_postgres::Row) -> Result<LoadRunRow, RunnerError> {
             .map_err(|err| RunnerError::Database(err.to_string()))?,
         arm_b_false_blocks: row
             .try_get(8)
+            .map_err(|err| RunnerError::Database(err.to_string()))?,
+        incomplete_runs: row
+            .try_get(14)
             .map_err(|err| RunnerError::Database(err.to_string()))?,
         per_scenario_json: row
             .try_get(9)

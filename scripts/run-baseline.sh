@@ -31,6 +31,10 @@ for _ in $(seq 1 720); do
 import json, os, pathlib, sys
 raw = json.load(open(os.environ["BASELINE_TMP"]))
 run = raw["run"]
+incomplete = int(run.get("incompleteRuns") or 0)
+if incomplete:
+  print(f"baseline: FAILED, {incomplete} incomplete runs (infrastructure errors); not writing", file=sys.stderr)
+  sys.exit(3)
 out = {
   "seed": int(os.environ["BASELINE_SEED"]),
   "runs": int(os.environ["BASELINE_RUNS"]),

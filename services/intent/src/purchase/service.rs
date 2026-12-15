@@ -158,6 +158,9 @@ impl PurchaseService {
             .approve_simulated_in(&tx, purchase_id, signed_cart_id, mandate_id)
             .await?;
         tx.commit().await?;
+        // Release the connection before drive_lock/get_purchase check out their own.
+        // Holding it here deadlocks the pool once pool-size approvals run at once.
+        drop(client);
         match applied {
             SignApply::Done(result) => Ok(result),
             SignApply::Drive {
@@ -217,6 +220,7 @@ impl PurchaseService {
         let tx = client.transaction().await?;
         let applied = self.sign_in(&tx, &input).await?;
         tx.commit().await?;
+        drop(client); // same reason as approve_simulated: drive_lock needs its own connection
         match applied {
             SignApply::Done(result) => Ok(result),
             SignApply::Drive {

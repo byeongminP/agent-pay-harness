@@ -244,6 +244,7 @@ fn to_proto_run(row: LoadRunRow) -> LoadRun {
         arm_a_false_blocks: row.arm_a_false_blocks,
         arm_b_bad_through: row.arm_b_bad_through,
         arm_b_false_blocks: row.arm_b_false_blocks,
+        incomplete_runs: row.incomplete_runs,
         per_scenario_json: row.per_scenario_json,
         last_failures: row.last_failures.into_iter().map(to_proto_failure).collect(),
         started_at: row.started_at,
