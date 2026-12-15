@@ -1,10 +1,27 @@
 # Agent Pay Harness
 
-An AI agent shops for a user and pays with a single-use virtual card. This project tests one question: is it safer to check the charge against a cart the user signed with a passkey (arm B, a CartMandate plus a store-side cart lock), or against what the agent says it bought (arm A)?
+A test bench that compares two ways of letting an AI agent pay with a one-time virtual card, and measures which one stops wrong charges.
 
-Example: the user asks for a large Margherita from Tony's Pizza with promo PIZZA10. The store signs a $1.85 cart and the user signs it. At checkout the promo silently fails and the store charges $31.85. Arm A compares the charge with the agent's own checkout total ($31.85) and approves it. Arm B compares it with the signed $1.85 and declines it.
+## Background
 
-Headline result, from [baselines/load-seed1.json](baselines/load-seed1.json) (1000 paired runs = 500 cases × 2 arms, scripted agent, simulated issuer, seed 1): of the same 200 planted mistakes, arm A let 134 through and arm B let 0 through, and neither arm falsely blocked a clean purchase (0 false blocks each). Shared types and RPC contracts are in [CONTRACTS.md](CONTRACTS.md).
+On October 16, 2026, Hark launched a "$1 million in free pizza" promotion for its Hark Pro AI assistant app. Users asked the agent to order a free pizza, paid with $30 of DoorDash credit. The agent delivered nearly 20,000 free pizzas, and the promotion ended in under nine hours.
+
+A surge in demand exposed a bottleneck in applying the promotional gift cards. When the credit didn't apply in time, the agent placed the order anyway. A few hundred people were charged on their own cards. The promo checkout had shown a $0 payment.
+
+Hark attributed the charges to a payment workflow built for the promotion, not the AI. It gave $100 gift cards to everyone charged. Source: [Food On Demand, Nov 4 2026](https://foodondemand.com/11042026/harks-1m-agentic-pizza-promo-delivers-growing-pains/).
+
+**What likely went wrong.** This is our reading, not Hark's statement. The user agreed to a $0 order. Nothing compared the final charge with what the user approved. The agent trusted its own checkout page, so a wrong total looked normal.
+
+## What this project does
+
+The harness runs the same purchase through two pipelines.
+
+- **Unprotected (arm A).** The charge is checked against the agent's own checkout. This reproduces the failure.
+- **Protected (arm B).** The user signs the exact cart with a passkey and the store locks it. The card is single-use and capped at the signed total. A charge that doesn't match is declined, and the card is canceled after.
+
+Example: a user signs a $1.85 cart for a Tony's Pizza Margherita with promo PIZZA10. At checkout the promo fails and the store charges $31.85. Arm A matches that against the agent's checkout and approves. Arm B compares it with the signed $1.85 and declines.
+
+Result, from [baselines/load-seed1.json](baselines/load-seed1.json): 500 cases, each run on both arms (scripted agent, simulated issuer, seed 1). Of 200 planted mistakes, arm A let 134 through and arm B let 0. Neither arm blocked a clean purchase. Types and RPC contracts are in [CONTRACTS.md](CONTRACTS.md).
 
 ## Architecture
 
@@ -25,77 +42,55 @@ flowchart LR
   Runner --> PG
 ```
 
-Purchase flow:
-
-1. The runner (scripted agent or LLM) asks the store for a cart and `intent` records the proposed cart.
-2. The user reviews the cart in the web UI and signs the CartMandate (RFC 8785 canonical JSON, SHA-256 as the WebAuthn challenge) with a passkey.
-3. Arm B only: `intent` asks the store to lock the signed cart. Arm A records no lock.
-4. `intent` issues a single-use card through the `Issuer` trait. The spending limit is the signed mandate total on arm B and the agent's own checkout cart total (`agent_cart_total_cents`) on arm A.
-5. The agent checks out at the store, which charges the card.
-6. The issuer sends a real-time authorization to `gateway`, which runs `decide` for the purchase's arm and answers within 1.5 s (300 ms database budget).
-7. The store returns a signed receipt, `intent` checks it against the cart and marks the purchase complete.
-
 | Service | Port(s) | Role |
 |---|---|---|
-| [web](web) | 3000 | Next.js UI, session cookie, gRPC to SSE fan-out. Holds no durable state |
-| [services/intent](services/intent) | 50051 gRPC, 8081 HTTP | Users, passkeys, purchase state machine, signed carts, mandates, card broker, sweep and reconciler |
-| [services/gateway](services/gateway) | 50052 gRPC (host 50152), 8082 HTTP | Real-time authorization decisions, Stripe webhook inbox |
-| [services/runner](services/runner) | 50053 gRPC, 8083 HTTP | Agent loop: scripted, LLM, or simulated load runs. Holds no secrets |
-| [services/store](services/store) | 50054 gRPC, 8084 HTTP | Fake merchant Tony's Pizza and a lookalike store, ed25519-signed carts and receipts, fault modes |
-| Postgres 17 | 5432 | One database, schemas `intent`, `gateway`, `runner`, `store`, created from [migrations](migrations) |
-| OpenTelemetry collector | none published | Receives traces from the services (compose only) |
-| [crates/decide](crates/decide) | n/a | Pure arm A and arm B authorization policy |
-| [crates/core-types](crates/core-types), [rpc](crates/rpc), [eventlog](crates/eventlog), [faults](crates/faults), [telemetry](crates/telemetry) | n/a | Shared types, generated gRPC code, event log, fault injection points, tracing setup |
+| [web](web) | 3000 | UI, gRPC to SSE |
+| [services/intent](services/intent) | 50051, 8081 | Purchases, passkeys, mandates, card broker |
+| [services/gateway](services/gateway) | 50052 (host 50152), 8082 | Real-time authorization, Stripe webhooks |
+| [services/runner](services/runner) | 50053, 8083 | Scripted or LLM agent, load runs |
+| [services/store](services/store) | 50054, 8084 | Fake merchants, signed carts, fault modes |
+| Postgres 17 | 5432 | Schemas `intent`, `gateway`, `runner`, `store` from [migrations](migrations) |
+| OpenTelemetry collector | unpublished | Traces (compose only) |
+| [crates/decide](crates/decide) | n/a | Arm A and arm B authorization policy |
 | [crates/issuer-sim](crates/issuer-sim), [issuer-stripe](crates/issuer-stripe) | n/a | The two `Issuer` implementations |
-| [tests](tests) | n/a | End-to-end tests and the invariant SQL suite |
+
+Purchase flow:
+
+1. The runner asks the store for a cart. `intent` records it.
+2. The user signs the CartMandate with a passkey (RFC 8785 JSON, SHA-256 as the WebAuthn challenge).
+3. Arm B only: `intent` asks the store to lock the cart.
+4. `intent` issues a single-use card. The limit is the signed total on arm B and the agent's checkout total on arm A.
+5. The agent checks out and the store charges the card.
+6. The issuer asks `gateway` to authorize. It runs `decide` and answers within 1.5 s.
+7. The store returns a signed receipt and `intent` completes the purchase.
 
 Design rules:
 
-- The browser never calls gRPC. Next.js consumes gRPC streams and re-emits them as SSE with `Last-Event-ID` resume.
-- Tracing is OpenTelemetry only, for debugging. Benchmark numbers come from database tables.
 - Fail closed: any gateway error, timeout or slow database means decline.
-- Every mutating step uses a deterministic idempotency key, and purchase state is event-logged before the action it describes.
-- Each service writes only its own schema. The one exception is the gateway's read-only grant on `intent.card_mandates`.
-- No mTLS on the private network. Trust comes from signatures: the user's passkey, the store's ed25519 key, and `Stripe-Signature`.
+- Every mutating step has a deterministic idempotency key. State is event-logged first.
+- Each service writes only its own schema. The gateway also reads `intent.card_mandates`.
+- Trust comes from signatures: the passkey, the store's ed25519 key and `Stripe-Signature`.
 
-## Developer setup
+## Run locally
 
-Requirements: Docker with Compose. To run the services on the host you also need the Rust toolchain from [rust-toolchain.toml](rust-toolchain.toml) (1.100.1, installed by rustup), a C toolchain, `protoc`, and Node 22 (Node 20 also builds the web app). Port 5432 and ports 3000 and 8081 to 8084 must be free.
-
-No Stripe or LLM keys are needed. The stack runs the simulated issuer and the scripted agent.
-
-### Full stack in Docker
+Needs Docker with Compose. Host binaries also need Rust 1.100.1 ([rust-toolchain.toml](rust-toolchain.toml)), a C toolchain, `protoc` and Node 22. Ports 3000, 5432, 8081 to 8084, 50051, 50053, 50054 and 50152 must be free (`run-local.sh` checks them). The default stack uses the simulated issuer and scripted agent, so API keys are optional.
 
 ```bash
+# Everything in Docker (first build takes several minutes, down -v drops the database)
 docker compose up -d --build --wait
 curl -s http://localhost:3000/api/health
 docker compose down -v
-```
 
-The first build compiles the Rust workspace inside Docker and takes several minutes. `down -v` removes the database volume so migrations run again on the next start.
-
-### Host binaries
-
-Postgres runs in Docker; the four Rust services and the web app run on the host.
-
-```bash
+# Postgres in Docker, services and web on the host (logs in target/local-logs/)
 scripts/run-local.sh up
-curl -s http://localhost:3000/api/health
 scripts/run-local.sh down
 ```
 
-Logs go to `target/local-logs/`. `down` also stops the Postgres container.
+Open http://localhost:3000. The chat replays a scripted order on the selected arm. The shield toggle switches between Unprotected and Protected. The chart icon opens the load test, which runs live against the services.
 
-### Try it
+## Tests
 
-Open http://localhost:3000.
-
-- Pick Unprotected (arm A) or Protected (arm B) with the shield toggle at the top, send a request such as "Large Margherita, Tony's, PIZZA10", and approve the cart with the passkey prompt (arm B). The scripted agent follows the PIZZA10 failure path.
-- Open the load test (chart icon) and start a run to compare the arms over seeded purchases. Each scenario's failure log opens from that screen.
-
-## Testing
-
-Only end-to-end tests exist; there are no unit tests. They run real service binaries against Postgres with a software passkey as the user:
+End-to-end only, against real binaries and Postgres with a software passkey. Run `scripts/run-local.sh down` first, since both use port 5432.
 
 ```bash
 cargo build --workspace
@@ -103,40 +98,38 @@ cargo build --manifest-path services/store/Cargo.toml
 HARNESS_E2E_LOCAL=1 cargo test --manifest-path tests/Cargo.toml --test e2e -- --test-threads=1
 ```
 
-They cover the happy paths for both arms, changed-cart re-approval, retry after decline, mandate expiry, the failure catalog (LLM timeout, lookalike store, crash matrix, Stripe 5xx, slow or down database, lost approval, bad receipts, SSE reconnect, cart lock rejection), races (concurrent purchases, two tabs signing, new cart during signing, sweep against a live worker), same-price item swaps, and the SQL invariant suite. Stop `scripts/run-local.sh` first; both use port 5432.
+Coverage: both arms' happy paths, the failure catalog (lookalike store, crashes, Stripe 5xx, slow or down database, bad receipts), races, same-price item swaps and the SQL invariant suite.
 
-Load benchmark and regression gate, with the stack up:
+## Load benchmark
 
-```bash
-scripts/run-baseline.sh
-```
+With the stack up, `scripts/run-baseline.sh` runs a seeded batch, rewrites `baselines/load-seed1.json` and exits non-zero if arm B lets any bad purchase through.
 
-It starts a seeded run through `POST /api/load-runs` (`LOAD_RUNS`, `LOAD_SEED` override 1000 and 1), polls until it finishes, and rewrites `baselines/load-seed1.json`. It exits non-zero if arm B lets any bad buy through. A 1000-run baseline takes under a minute (the simulator drives purchases through a pool of 16, `LOAD_WORKERS`). The test is paired: `LOAD_RUNS` counts runs and must be even, and each of the `LOAD_RUNS / 2` cases runs once on arm A and once on arm B with identical inputs, so every row of the per-scenario table has the same total on both arms. Of 500 cases, 300 are clean and 200 are planted (34, 34, 33, 33, 33, 33 across the six mistake types).
+- `LOAD_RUNS` (default 1000, API accepts 100, 1000 or 10000) and `LOAD_SEED` (default 1).
+- Runs are paired. Each of `LOAD_RUNS / 2` cases runs on both arms with identical inputs.
+- The baseline has 300 clean and 200 planted cases across six mistake types.
+- The runner uses 16 workers (`LOAD_WORKERS`). A 1000-run baseline takes under a minute.
 
-Needs keys, documented and not part of the default checks:
+## Needs keys
 
-- Stripe parity: a one-off 100-run batch against the Stripe Issuing sandbox, to show it behaves like the simulator. Not yet run (no Stripe keys). With `STRIPE_API_KEY` and `STRIPE_WEBHOOK_SECRET` set, compose up and the intent service on `ISSUER=stripe`:
+- **Stripe parity.** A 100-run batch against the Stripe Issuing sandbox. Planned, not yet run. Set `STRIPE_API_KEY` and `STRIPE_WEBHOOK_SECRET`, run `intent` with `ISSUER=stripe`, then send the request below. Stay under ~25 rps. Arm B bad-through must be 0. The load route ignores `issuer` today, so it needs that change first.
 
   ```bash
-  curl -fsS -X POST http://127.0.0.1:3000/api/load-runs \
-    -H 'content-type: application/json' \
+  curl -fsS -X POST http://127.0.0.1:3000/api/load-runs -H 'content-type: application/json' \
     -d '{"runs":100,"seed":1,"agent":"scripted","issuer":"stripe"}'
   ```
-
-  Pace under the sandbox's ~25 rps cap. Arm B bad-through must stay 0, as in `baselines/load-seed1.json`. The load route does not accept `issuer` yet; keep `issuer: "sim"` until it does.
-- Weekly cheap-model batch: `LLM_API_KEY=... scripts/weekly-cheap-model.sh` runs 1000 runs with an LLM agent. It exits without doing anything when `LLM_API_KEY` is unset.
+- **Weekly cheap-model batch.** `LLM_API_KEY=... scripts/weekly-cheap-model.sh` runs 1000 LLM-agent runs and exits immediately if the key is unset.
 
 ## Repository layout
 
 ```
-services/   intent, gateway, runner, store (Rust binaries; store is its own Cargo workspace)
-crates/     shared libraries: core-types, decide, rpc, eventlog, faults, telemetry, issuer-sim, issuer-stripe
+services/   intent, gateway, runner, store (Rust, store is its own Cargo workspace)
+crates/     core-types, decide, rpc, eventlog, faults, telemetry, issuers
 web/        Next.js app: UI, API routes, gRPC clients
-proto/      protobuf definitions for all internal gRPC services
-migrations/ Postgres schemas, roles and tables (applied on first boot)
+proto/      protobuf definitions
+migrations/ Postgres schemas, roles, tables (applied on first boot)
 tests/      end-to-end tests and invariant SQL
 scripts/    run-local.sh, run-baseline.sh, weekly-cheap-model.sh
-deploy/     Dockerfile for the Rust services, OpenTelemetry collector config, test compose file
-baselines/  committed load benchmark result (load-seed1.json)
-docs/       wireframes (other design notes are not tracked)
+deploy/     Dockerfile, OpenTelemetry collector config, test compose file
+baselines/  load benchmark result
+docs/       wireframes
 ```
