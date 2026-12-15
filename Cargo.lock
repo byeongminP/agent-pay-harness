@@ -1940,18 +1940,11 @@ name = "issuer-stripe"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum",
  "core-types",
  "faults",
  "form_urlencoded",
- "hex",
- "hmac 0.12.1",
  "reqwest 0.12.28",
  "serde_json",
- "sha2 0.10.9",
- "subtle",
- "thiserror 1.0.69",
- "tokio",
  "tracing",
 ]
 
