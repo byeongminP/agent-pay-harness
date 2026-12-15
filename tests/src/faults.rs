@@ -1,11 +1,11 @@
 //! Fault driver. Sets `FAULT=`, store and simulated-issuer fault modes, and
-//! stops Postgres (spec §10).
+//! stops Postgres.
 
 use anyhow::{anyhow, Result};
 use faults::FaultPlan;
 use std::fmt;
 
-/// Store fault modes from spec §10. Chunk B reads `STORE_FAULT`.
+/// Store fault modes The store reads `STORE_FAULT`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StoreFault {
     WithholdReceipt,
@@ -41,7 +41,7 @@ impl fmt::Display for StoreFault {
     }
 }
 
-/// Simulated-issuer fault modes from spec §10. Chunk C2 reads `SIM_FAULT` on intent.
+/// Simulated-issuer fault modes Intent reads `SIM_FAULT`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SimFault {
     LoseApproval,

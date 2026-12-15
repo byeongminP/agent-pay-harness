@@ -1,6 +1,6 @@
 //! Crash-matrix runner. Enumerates every registered fault point, arms
 //! `FAULT=<point>=crash`, and (when the services are real) compares the
-//! recovered purchase with a clean run. Spec §10 idempotency (1).
+//! recovered purchase with a clean run.
 
 use anyhow::{anyhow, Result};
 use faults::{FaultAction, FaultPlan, FaultPoint};
@@ -35,7 +35,7 @@ pub fn crash_points() -> Result<Vec<CrashPoint>> {
     Ok(points)
 }
 
-/// Where the stub (and the spec's owner of the side effect) hits the point.
+/// Where the owning service hits the point.
 ///
 /// `FAULT=` is still set on every Rust process. The service name is which
 /// binary `--parse-faults` is checked against, and which process exits when

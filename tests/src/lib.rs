@@ -1,6 +1,6 @@
 //! End-to-end harness for the Agent Pay Harness.
 //!
-//! Spec §10 and §13 chunk H. No unit tests live here; `cargo test --test e2e`
+//! No unit tests live here; `cargo test --test e2e`
 //! drives the compose test profile.
 
 #![forbid(unsafe_code)]

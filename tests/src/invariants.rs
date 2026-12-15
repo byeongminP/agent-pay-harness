@@ -1,4 +1,4 @@
-//! Invariant SQL suite. Any returned row is a failure (spec §10).
+//! Invariant SQL suite. Any returned row is a failure.
 //! Runs after every e2e scenario. The planted-row proof rolls back.
 
 use anyhow::{anyhow, Context, Result};
