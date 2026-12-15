@@ -284,33 +284,21 @@ button:focus-visible, .input input:focus-visible { outline: calc(2 * var(--u)) s
   backdrop-filter: blur(calc(18 * var(--u)));
   z-index: 8;
   padding: calc(22 * var(--u)) calc(24 * var(--u));
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 .pane .ph { display: flex; justify-content: space-between; align-items: center; margin-bottom: calc(14 * var(--u)); }
 .pane h2 { font-size: calc(15 * var(--u)); font-weight: 600; }
 .pane h4 { font-size: calc(11 * var(--u)); color: #6b7280; margin: calc(22 * var(--u)) 0 calc(10 * var(--u)); letter-spacing: calc(0.3 * var(--u)); font-weight: 500; }
-.sk {
-  position: relative;
-  border: calc(1.5 * var(--u)) dashed #c3c7cc;
-  border-radius: calc(14 * var(--u));
-  padding: calc(20 * var(--u)) calc(14 * var(--u)) calc(14 * var(--u));
-  display: flex;
-  flex-direction: column;
-  gap: calc(10 * var(--u));
-}
-.ph-tag {
-  position: absolute;
-  top: calc(-9 * var(--u));
-  left: calc(12 * var(--u));
-  background: #eef0f2;
-  color: #8a8f96;
-  font-size: calc(10 * var(--u));
-  padding: 1px calc(7 * var(--u));
-  border-radius: calc(999 * var(--u));
-  letter-spacing: calc(0.3 * var(--u));
-}
-.bar { height: calc(9 * var(--u)); border-radius: calc(5 * var(--u)); background: #dfe2e5; }
-.flow-sk { margin-top: calc(26 * var(--u)); align-items: center; gap: calc(12 * var(--u)); }
-.fbar { width: 70%; height: calc(26 * var(--u)); border-radius: calc(8 * var(--u)); background: #e3e6e9; }
+.info-sec { margin-top: calc(16 * var(--u)); }
+.info-sec:first-of-type { margin-top: 0; }
+.pane h3 { font-size: calc(12.5 * var(--u)); font-weight: 600; margin-bottom: calc(6 * var(--u)); }
+.info-sec p { font-size: calc(11.5 * var(--u)); line-height: 1.5; color: #3b4048; }
+.src { display: inline-block; margin-top: calc(6 * var(--u)); font-size: calc(10.5 * var(--u)); color: #6b7280; text-decoration: underline; text-underline-offset: calc(2 * var(--u)); }
+.src:hover { color: #1f2328; }
+.steps { list-style: none; counter-reset: step; margin-top: calc(10 * var(--u)); display: flex; flex-direction: column; gap: calc(8 * var(--u)); }
+.steps li { counter-increment: step; display: flex; align-items: center; gap: calc(10 * var(--u)); font-size: calc(11.5 * var(--u)); line-height: 1.4; background: #fff; border-radius: calc(12 * var(--u)); padding: calc(8 * var(--u)) calc(11 * var(--u)); }
+.steps li::before { content: counter(step); flex: none; width: calc(18 * var(--u)); height: calc(18 * var(--u)); border-radius: 50%; background: #1f2328; color: #fff; font-size: calc(10 * var(--u)); font-weight: 600; display: flex; align-items: center; justify-content: center; }
 .ab { display: flex; gap: calc(8 * var(--u)); margin-top: calc(4 * var(--u)); }
 .ab div {
   flex: 1;
