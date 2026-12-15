@@ -4,7 +4,6 @@
 //! and the merchant slug in metadata. Cancel has no idempotency key. Reveal expands
 //! `number` and `cvc` and never puts either value in an error or a trace field.
 
-use crate::webhook::strip_card_secrets;
 use async_trait::async_trait;
 use core_types::{
     CardStatus, CreateCardRequest, IssuedCard, Issuer, IssuerError, PurchaseId, SensitiveCard,
@@ -47,7 +46,6 @@ pub fn cardholder_idempotency_key(purchase_id: &PurchaseId) -> String {
 #[derive(Clone)]
 pub struct IssuerConfig {
     pub api_key: String,
-    pub webhook_secret: Option<String>,
     pub api_base: String,
     pub cardholder_id: Option<String>,
 }
@@ -56,10 +54,6 @@ impl fmt::Debug for IssuerConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("IssuerConfig")
             .field("api_key", &"[redacted]")
-            .field(
-                "webhook_secret",
-                &self.webhook_secret.as_ref().map(|_| "[redacted]"),
-            )
             .field("api_base", &self.api_base)
             .field("cardholder_id", &self.cardholder_id)
             .finish()
@@ -79,7 +73,6 @@ pub struct StripeIssuer {
     http: reqwest::Client,
     api_key: String,
     api_base: Url,
-    webhook_secret: Option<String>,
     cardholder_id: Option<String>,
 }
 
@@ -87,10 +80,6 @@ impl fmt::Debug for StripeIssuer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("StripeIssuer")
             .field("api_key", &"[redacted]")
-            .field(
-                "webhook_secret",
-                &self.webhook_secret.as_ref().map(|_| "[redacted]"),
-            )
             .field("api_base", &self.api_base.as_str())
             .field("cardholder_id", &self.cardholder_id)
             .finish()
@@ -113,10 +102,6 @@ impl StripeIssuer {
             }
             None => None,
         };
-        let webhook_secret = config
-            .webhook_secret
-            .map(|secret| secret.trim().to_string())
-            .filter(|secret| !secret.is_empty());
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(5))
             .timeout(CREATE_TIMEOUT)
@@ -127,13 +112,12 @@ impl StripeIssuer {
             http,
             api_key,
             api_base,
-            webhook_secret,
             cardholder_id,
         })
     }
 
-    /// `STRIPE_API_KEY` is required. `STRIPE_WEBHOOK_SECRET`, `STRIPE_API_BASE`,
-    /// and `STRIPE_CARDHOLDER_ID` are optional. Live keys are refused.
+    /// `STRIPE_API_KEY` is required. `STRIPE_API_BASE` and `STRIPE_CARDHOLDER_ID`
+    /// are optional. Live keys are refused.
     pub fn from_env() -> Result<Self, IssuerError> {
         let stripe = StripeConfig::from_env();
         let api_key = stripe
@@ -148,26 +132,9 @@ impl StripeIssuer {
             .filter(|value| !value.trim().is_empty());
         Self::new(IssuerConfig {
             api_key,
-            webhook_secret: stripe.webhook_secret,
             api_base,
             cardholder_id,
         })
-    }
-
-    pub fn webhook_secret(&self) -> Option<&str> {
-        self.webhook_secret.as_deref()
-    }
-
-    pub fn verify_async_webhook(
-        &self,
-        payload: &[u8],
-        signature_header: &str,
-    ) -> Result<crate::AsyncWebhook, crate::WebhookError> {
-        let secret = self
-            .webhook_secret
-            .as_deref()
-            .ok_or(crate::WebhookError::EmptySecret)?;
-        crate::verify_and_parse_async_webhook(payload, signature_header, secret, crate::unix_now())
     }
 
     async fn ensure_cardholder(&self, request: &CreateCardRequest) -> Result<String, IssuerError> {
@@ -898,4 +865,24 @@ fn redact_long_digits(raw: &str) -> String {
     }
     flush(&mut run, &mut out);
     out
+}
+
+/// Remove card number, CVC and PAN fields anywhere in a response body before it is logged.
+fn strip_card_secrets(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            map.remove("number");
+            map.remove("cvc");
+            map.remove("pan");
+            for child in map.values_mut() {
+                strip_card_secrets(child);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                strip_card_secrets(item);
+            }
+        }
+        _ => {}
+    }
 }

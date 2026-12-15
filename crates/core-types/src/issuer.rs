@@ -107,10 +107,6 @@ impl StripeConfig {
             webhook_secret: non_empty("STRIPE_WEBHOOK_SECRET"),
         }
     }
-
-    pub fn stripe_configured(&self) -> bool {
-        self.api_key.is_some()
-    }
 }
 
 fn non_empty(name: &str) -> Option<String> {

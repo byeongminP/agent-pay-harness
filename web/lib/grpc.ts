@@ -242,7 +242,7 @@ function armEnum(arm: Arm): string {
   return arm === "A" ? "ARM_A" : "ARM_B";
 }
 
-export type CreatedPurchase = {
+type CreatedPurchase = {
   purchaseId: string;
   userId: string;
   arm: Arm;
@@ -346,7 +346,7 @@ export async function startLoadRun(input: {
   );
 }
 
-export type ListedPurchase = {
+type ListedPurchase = {
   purchaseId: string;
   title: string;
   amountLabel: string;

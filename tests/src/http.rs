@@ -16,14 +16,6 @@ pub async fn get(addr: SocketAddr, path: &str) -> Result<Response> {
     exchange(addr, "GET", path, None, None, &[]).await
 }
 
-pub async fn get_with_headers(
-    addr: SocketAddr,
-    path: &str,
-    headers: &[(&str, &str)],
-) -> Result<Response> {
-    exchange(addr, "GET", path, None, None, headers).await
-}
-
 pub async fn post_json(addr: SocketAddr, path: &str, body: &impl Serialize) -> Result<Response> {
     let bytes = serde_json::to_vec(body)?;
     exchange(
@@ -32,18 +24,6 @@ pub async fn post_json(addr: SocketAddr, path: &str, body: &impl Serialize) -> R
         path,
         Some("application/json"),
         Some(&bytes),
-        &[],
-    )
-    .await
-}
-
-pub async fn post_bytes(addr: SocketAddr, path: &str, body: &[u8]) -> Result<Response> {
-    exchange(
-        addr,
-        "POST",
-        path,
-        Some("application/json"),
-        Some(body),
         &[],
     )
     .await

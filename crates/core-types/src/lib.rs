@@ -36,7 +36,7 @@ pub use issuer::{
 };
 pub use jcs::{canonicalize, JcsError};
 pub use money::{format_usd, Currency};
-pub use scenarios::{scenario_counts, ScenarioCounts, CANONICAL_RUNS};
+pub use scenarios::{ScenarioCounts, CANONICAL_RUNS};
 pub use state::{CardStatus, PurchaseState};
 pub use timing::{
     GATEWAY_DB_BUDGET, GATEWAY_DEADLINE, LEASE_RENEW_INTERVAL, LEASE_TTL, LLM_RUN_TIMEOUT,

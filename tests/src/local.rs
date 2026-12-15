@@ -123,20 +123,6 @@ impl LocalStack {
         Ok(())
     }
 
-    /// Respawn a service if its child exited (compose-style crash recovery).
-    pub fn ensure_running(&mut self, service: &'static str) -> Result<()> {
-        let dead = match self.children.get_mut(service) {
-            Some(child) => matches!(child.try_wait(), Ok(Some(_))),
-            None => true,
-        };
-        if dead {
-            let _ = self.children.remove(service);
-            self.spawn(service)?;
-            self.wait_healthy(Duration::from_secs(30))?;
-        }
-        Ok(())
-    }
-
     /// Run the real Next.js server (`next start`) on 127.0.0.1:3000 against the
     /// local intent gRPC port. Installs/builds `web/` on first use. Errors when
     /// Node is unavailable so the caller can fall back to a health stub.
@@ -432,15 +418,6 @@ fn apply_env(cmd: &mut Command, name: &str) {
         }
         _ => {}
     }
-}
-
-/// Shared local stack for the process. Tests hold `compose_lock` already.
-pub fn global(root: &Path) -> Result<MutexGuard<'static, LocalStack>> {
-    static STACK: std::sync::OnceLock<Mutex<LocalStack>> = std::sync::OnceLock::new();
-    let mutex = STACK.get_or_init(|| {
-        Mutex::new(LocalStack::new(root).expect("local stack"))
-    });
-    Ok(mutex.lock().unwrap_or_else(|p| p.into_inner()))
 }
 
 pub fn enabled() -> bool {

@@ -29,7 +29,6 @@ impl LiveIssuer {
                     .map_err(|_| "STRIPE_API_KEY is required when ISSUER=stripe".to_string())?;
                 let config = IssuerConfig {
                     api_key,
-                    webhook_secret: non_empty("STRIPE_WEBHOOK_SECRET"),
                     api_base: std::env::var("STRIPE_API_BASE")
                         .unwrap_or_else(|_| issuer_stripe::DEFAULT_API_BASE.to_string()),
                     cardholder_id: non_empty("STRIPE_CARDHOLDER_ID"),

@@ -3,7 +3,7 @@ import "server-only";
 import { createHmac, timingSafeEqual } from "crypto";
 import { beginRegistration } from "./grpc";
 
-export type Session = { userId: string; purchaseIds: string[] };
+type Session = { userId: string; purchaseIds: string[] };
 
 const COOKIE = "harness_session";
 

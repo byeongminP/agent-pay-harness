@@ -1,4 +1,3 @@
-import { CANNED_PURCHASE_ID } from "./canned.mjs";
 import type { Arm } from "./events";
 import type { ChatNode, PurchaseCard } from "./model";
 
@@ -7,7 +6,7 @@ import type { ChatNode, PurchaseCard } from "./model";
  * agent plugged in, so the home screen plays one of two scripts (keyed off the
  * shield toggle). Nothing here calls the backend.
  */
-export type Step =
+type Step =
   | { t: "user"; text: string; pause: number }
   | { t: "say"; text: string; typing: number }
   | { t: "tool"; busy: string; done: string; ms: number }
@@ -78,6 +77,5 @@ export function scriptFor(arm: Arm): Step[] {
   return arm === "A" ? unprotected : protectedArm;
 }
 
-export const REPLAY_PURCHASE_ID = CANNED_PURCHASE_ID;
 export const SIGNED_PILL: ChatNode = { kind: "pill", tone: "dark", text: "✓ Approved with passkey" };
 export { cart as replayCart };

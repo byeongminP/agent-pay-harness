@@ -349,7 +349,3 @@ where
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
 }
-
-pub fn root_has_compose(root: &Path) -> bool {
-    root.join("docker-compose.yml").is_file() && root.join("deploy/compose.test.yml").is_file()
-}

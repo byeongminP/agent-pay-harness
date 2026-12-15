@@ -39,10 +39,6 @@ impl PasskeyAssertion {
             signature: cred.response.signature.as_ref().to_vec(),
         }
     }
-
-    pub fn client_data(&self) -> Result<Value> {
-        serde_json::from_slice(&self.client_data_json).context("clientDataJSON")
-    }
 }
 
 /// In-process software authenticator for registration, login, and mandate signing.
@@ -96,67 +92,6 @@ impl SoftwarePasskey {
             .map_err(|err| anyhow!("registration failed: {err}"))?;
         self.remember(&cred);
         serde_json::to_string(&cred).context("serialize registration")
-    }
-
-    /// Sign a login ceremony (`RequestChallengeResponse` JSON).
-    pub fn authenticate_ceremony(&mut self, ceremony_json: &str) -> Result<PasskeyAssertion> {
-        let options: RequestChallengeResponse = serde_json::from_str(ceremony_json)
-            .context("ceremony JSON is not a webauthn-rs RequestChallengeResponse")?;
-        let cred = self
-            .authenticator
-            .do_authentication(self.origin.clone(), options)
-            .map_err(|err| anyhow!("authentication failed: {err}"))?;
-        Ok(PasskeyAssertion::from_credential(&cred))
-    }
-
-    /// Create a credential locally when the server ceremony is not webauthn-rs JSON yet.
-    pub fn enroll_local(&mut self, user_id: &str, user_name: &str) -> Result<()> {
-        let user_bytes = if user_id.is_empty() {
-            b"harness-user".to_vec()
-        } else {
-            user_id.as_bytes().to_vec()
-        };
-        let name = if user_name.is_empty() {
-            "harness"
-        } else {
-            user_name
-        };
-        let options = CreationChallengeResponse {
-            public_key: PublicKeyCredentialCreationOptions {
-                rp: RelyingParty {
-                    name: "Agent Pay Harness".into(),
-                    id: self.rp_id.clone(),
-                },
-                user: User {
-                    id: user_bytes.into(),
-                    name: name.into(),
-                    display_name: name.into(),
-                },
-                challenge: ENROLL_CHALLENGE.to_vec().into(),
-                pub_key_cred_params: vec![PubKeyCredParams {
-                    type_: "public-key".into(),
-                    alg: -7,
-                }],
-                timeout: Some(60_000),
-                exclude_credentials: None,
-                authenticator_selection: Some(AuthenticatorSelectionCriteria {
-                    authenticator_attachment: None,
-                    resident_key: Some(ResidentKeyRequirement::Discouraged),
-                    require_resident_key: false,
-                    user_verification: UserVerificationPolicy::Preferred,
-                }),
-                hints: None,
-                attestation: Some(AttestationConveyancePreference::None),
-                attestation_formats: None,
-                extensions: None,
-            },
-        };
-        let cred = self
-            .authenticator
-            .do_registration(self.origin.clone(), options)
-            .map_err(|err| anyhow!("local enrollment failed: {err}"))?;
-        self.remember(&cred);
-        Ok(())
     }
 
     /// Sign `challenge` (the raw mandate-hash bytes) with the enrolled credential.
