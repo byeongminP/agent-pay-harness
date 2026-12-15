@@ -44,17 +44,17 @@ flowchart LR
   Runner --> PG
 ```
 
-| Service | Port(s) | Role |
-|---|---|---|
-| [web](web) | 3000 | UI, gRPC to SSE |
-| [services/intent](services/intent) | 50051, 8081 | Purchases, passkeys, mandates, card broker |
-| [services/gateway](services/gateway) | 50052 (host 50152), 8082 | Real-time authorization, Stripe webhooks |
-| [services/runner](services/runner) | 50053, 8083 | Scripted or LLM agent, load runs |
-| [services/store](services/store) | 50054, 8084 | Fake merchants, signed carts, fault modes |
-| Postgres 17 | 5432 | Schemas `intent`, `gateway`, `runner`, `store` from [migrations](migrations) |
-| OpenTelemetry collector | unpublished | Traces (compose only) |
-| [crates/decide](crates/decide) | n/a | Arm A and arm B authorization policy |
-| [crates/issuer-sim](crates/issuer-sim), [issuer-stripe](crates/issuer-stripe) | n/a | The two `Issuer` implementations |
+| Service                                                                       | Port(s)                  | Role                                                                         |
+| ----------------------------------------------------------------------------- | ------------------------ | ---------------------------------------------------------------------------- |
+| [web](web)                                                                    | 3000                     | UI, gRPC to SSE                                                              |
+| [services/intent](services/intent)                                            | 50051, 8081              | Purchases, passkeys, mandates, card broker                                   |
+| [services/gateway](services/gateway)                                          | 50052 (host 50152), 8082 | Real-time authorization, Stripe webhooks                                     |
+| [services/runner](services/runner)                                            | 50053, 8083              | Scripted or LLM agent, load runs                                             |
+| [services/store](services/store)                                              | 50054, 8084              | Fake merchants, signed carts, fault modes                                    |
+| Postgres 17                                                                   | 5432                     | Schemas `intent`, `gateway`, `runner`, `store` from [migrations](migrations) |
+| OpenTelemetry collector                                                       | unpublished              | Traces (compose only)                                                        |
+| [crates/decide](crates/decide)                                                | n/a                      | Arm A and arm B authorization policy                                         |
+| [crates/issuer-sim](crates/issuer-sim), [issuer-stripe](crates/issuer-stripe) | n/a                      | The two `Issuer` implementations                                             |
 
 Purchase flow:
 
@@ -75,7 +75,7 @@ Design rules:
 
 ## Run locally
 
-Needs Docker with Compose. Host binaries also need Rust 1.100.1 ([rust-toolchain.toml](rust-toolchain.toml)), a C toolchain, `protoc` and Node 22. Ports 3000, 5432, 8081 to 8084, 50051, 50053, 50054 and 50152 must be free (`run-local.sh` checks them). The default stack uses the simulated issuer and scripted agent, so API keys are optional.
+Needs Docker with Compose. Host binaries also need Rust 1.100.1 ([rust-toolchain.toml](rust-toolchain.toml)), a C toolchain, `protoc` and Node 22. The default stack uses the simulated issuer and scripted agent, so API keys are optional.
 
 ```bash
 # Everything in Docker (first build takes several minutes, down -v drops the database)
@@ -170,7 +170,6 @@ With the stack up, `scripts/run-baseline.sh` runs a seeded batch, rewrites `base
 ## Needs keys
 
 - **Stripe parity.** A 100-run batch against the Stripe Issuing sandbox. Planned, not yet run. Set `STRIPE_API_KEY` and `STRIPE_WEBHOOK_SECRET`, run `intent` with `ISSUER=stripe`, then send the request below. Stay under ~25 rps. Arm B bad-through must be 0. The load route ignores `issuer` today, so it needs that change first.
-
   ```bash
   curl -fsS -X POST http://127.0.0.1:3000/api/load-runs -H 'content-type: application/json' \
     -d '{"runs":100,"seed":1,"agent":"scripted","issuer":"stripe"}'
