@@ -19,23 +19,19 @@ The harness runs the same purchase through two pipelines.
 - **Unprotected (arm A).** The charge is checked against the agent's own checkout. This reproduces the failure.
 - **Protected (arm B).** The user signs the exact cart with a passkey and the store locks it. The card is single-use and capped at the signed total. A charge that doesn't match is declined, and the card is canceled after.
 
-Example: a user signs a $1.85 cart for a Tony's Pizza Margherita with promo PIZZA10. At checkout the promo fails and the store charges $31.85. Arm A matches that against the agent's checkout and approves. Arm B compares it with the signed $1.85 and declines.
-
 **Unprotected**
 
-<img src="assets/unprotected.gif" width="720" alt="Unprotected arm: the agent buys the pizza and the $31.85 charge is approved as a bad buy">
+![Unprotected arm: the agent buys the pizza and the $31.85 charge is approved as a bad buy](assets/unprotected.gif)
 
 **Protected**
 
-<img src="assets/protected.gif" width="720" alt="Protected arm: the passkey signs the cart, the $31.85 charge is blocked and the retry confirms $1.85">
+![Protected arm: the passkey signs the cart, the $31.85 charge is blocked and the retry confirms $1.85](assets/protected.gif)
 
 **Load test**
 
-<img src="assets/load-test.gif" width="720" alt="Load test: 1000 runs on both arms with the failure log of one scenario">
+![Load test: 1000 runs on both arms with the failure log of one scenario](assets/load-test.gif)
 
 The signed CartMandate borrows from [AP2](https://github.com/google-agentic-commerce/AP2), the Agent Payments Protocol Google announced in September 2025. AP2 uses signed mandates (Intent, Cart and Payment) as verifiable proof of what the user authorized. This project takes the cart mandate idea and adds a store cart lock, a capped single-use card and a gateway check. It is a separate design inspired by AP2.
-
-Result, from [baselines/load-seed1.json](baselines/load-seed1.json): 500 cases, each run on both arms (scripted agent, simulated issuer, seed 1). Of 200 planted mistakes, arm A let 134 through and arm B let 0. Neither arm blocked a clean purchase.
 
 ## Architecture
 
