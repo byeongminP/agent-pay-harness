@@ -21,6 +21,8 @@ The harness runs the same purchase through two pipelines.
 
 Example: a user signs a $1.85 cart for a Tony's Pizza Margherita with promo PIZZA10. At checkout the promo fails and the store charges $31.85. Arm A matches that against the agent's checkout and approves. Arm B compares it with the signed $1.85 and declines.
 
+The signed CartMandate borrows from [AP2](https://github.com/google-agentic-commerce/AP2), the Agent Payments Protocol Google announced in September 2025. AP2 uses signed mandates (Intent, Cart and Payment) as verifiable proof of what the user authorized. This project takes the cart mandate idea and adds a store cart lock, a capped single-use card and a gateway check. It is a separate design inspired by AP2.
+
 Result, from [baselines/load-seed1.json](baselines/load-seed1.json): 500 cases, each run on both arms (scripted agent, simulated issuer, seed 1). Of 200 planted mistakes, arm A let 134 through and arm B let 0. Neither arm blocked a clean purchase. Types and RPC contracts are in [CONTRACTS.md](CONTRACTS.md).
 
 ## Architecture
@@ -98,7 +100,63 @@ cargo build --manifest-path services/store/Cargo.toml
 HARNESS_E2E_LOCAL=1 cargo test --manifest-path tests/Cargo.toml --test e2e -- --test-threads=1
 ```
 
-Coverage: both arms' happy paths, the failure catalog (lookalike store, crashes, Stripe 5xx, slow or down database, bad receipts), races, same-price item swaps and the SQL invariant suite.
+Scenarios, grouped by type. Most also run the SQL invariant checks at the end.
+
+**Happy paths**
+
+- Arm B: sign, lock, charge $1.85, one approved authorization, purchase confirmed.
+- Arm A: the same purchase confirms with one approved authorization.
+- Changed cart: the user signs a replaced cart. The old cart returns `newer_cart` and the new one confirms.
+- Retry after decline: the first checkout drops the promo and is rejected. The retry matches the signed cart and confirms.
+- Mandate timeout: an unsigned mandate past its expiry becomes `expired` with no charge.
+
+**Failures**
+
+- LLM timeout: the purchase ends `agent_failed` with no charge.
+- Lookalike store: no mandate and no card are created.
+- Runner crash before checkout: the runner restarts and the purchase confirms with exactly one approval.
+- Stripe 5xx on card creation: the purchase waits in `issuing_card`, then confirms once the fault clears.
+- Slow database (2 s, past the 1.5 s gateway deadline): the charge is declined and nothing is approved.
+- Postgres down: the gateway declines the authorization. Services recover after restart.
+- Lost approval reply: the reconciler finds the charge and the purchase ends `bad_buy`.
+- Missing receipt: the purchase ends `bad_buy`.
+- Wrong item on the receipt: the charge went through and the purchase ends `bad_buy`.
+- Flagged after checkout: the card is canceled within about 200 ms, not at the 10 s sweep.
+- Cart lock rejected: the checkout is refused with `cart_mismatch` and the purchase retries.
+- Cart lock call dropped: no card is issued until the lock is recorded. Then the purchase confirms.
+- SSE reconnect: resuming from the last event id returns 200.
+
+**Races**
+
+- Five arm B purchases at once: each confirms with one approved authorization.
+- Sign twice at once: one signature wins, the second returns the same result. One mandate, one charge.
+- Sign a cart that is no longer the proposed one: refused, and the purchase keeps waiting for a signature.
+- Sweep and live worker on one purchase: the sweep waits for the lease. After the lease expires, it takes over and finishes.
+
+**Security and idempotency**
+
+- Same-price item swap: arm B is refused by the cart lock before any charge. Arm A is charged and the receipt check flags it.
+- Forged arm and cart id: arm B is refused before any charge. The arm A swap reaches the card step and is declined because it has no card.
+- Replayed create and sign: one purchase, one mandate, one charge.
+- Crash matrix: a crash at each registered fault point recovers to the same end state as a clean run.
+
+**Invariants (SQL)**
+
+- One approved authorization per card.
+- Arm B approved amount equals the signed total.
+- Every purchase reaches a terminal state.
+- Every approved charge has a receipt or a red flag.
+- No gaps in event sequence numbers.
+- Each webhook is processed once.
+- Every ended purchase has a canceled card.
+- Arm B charges match the signed cart.
+
+**Smoke and RPC**
+
+- Health endpoints respond. The invariant queries catch planted bad rows. Fault flags reach each service.
+- `ListPurchases` and a short load run work through the RPCs.
+
+`lock_cart_ordering` is marked `#[ignore]` because the cart lock call dropped scenario above covers it.
 
 ## Load benchmark
 
