@@ -1,8 +1,8 @@
-//! Compose test profile. No Toxiproxy (spec §10, §14).
+//! Compose test profile. No Toxiproxy.
 //!
 //! When `HARNESS_E2E_LOCAL=1` (or `HARNESS_E2E_MODE=local`), Rust services run
 //! as host binaries against Docker Postgres. That avoids compose-bridge
-//! forwarding failures on some Cloud Agent VMs (QUESTIONS Q118).
+//! forwarding failures on some Cloud Agent VMs.
 
 use crate::faults::FaultSpec;
 use crate::local::{self, LocalStack};

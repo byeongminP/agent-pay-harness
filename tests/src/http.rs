@@ -1,4 +1,4 @@
-//! Small HTTP/1.1 client for the public stub endpoints.
+//! Small HTTP/1.1 client for the stack's public HTTP endpoints.
 
 use anyhow::{anyhow, Context, Result};
 use serde::Serialize;

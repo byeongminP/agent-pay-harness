@@ -1,0 +1,6 @@
+**
+!web
+!proto/harness.proto
+web/node_modules
+web/.next
+web/out

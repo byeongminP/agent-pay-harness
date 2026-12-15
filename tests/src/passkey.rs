@@ -1,26 +1,22 @@
-//! Software passkey client. Spec §2 and §10: assertions come from
+//! Software passkey client. Assertions come from
 //! `webauthn-authenticator-rs` (`SoftPasskey`), not from a browser.
 
 use anyhow::{anyhow, Context, Result};
 use base64::Engine;
-use serde_json::Value;
 use webauthn_authenticator_rs::prelude::{
     CreationChallengeResponse, RegisterPublicKeyCredential, RequestChallengeResponse, Url,
     WebauthnAuthenticator,
 };
 use webauthn_authenticator_rs::softpasskey::SoftPasskey;
 use webauthn_rs_proto::{
-    AllowCredentials, AttestationConveyancePreference, AuthenticatorSelectionCriteria,
-    PubKeyCredParams, PublicKeyCredential, PublicKeyCredentialCreationOptions,
-    PublicKeyCredentialRequestOptions, RelyingParty, ResidentKeyRequirement, User,
+    AllowCredentials, PublicKeyCredential, PublicKeyCredentialRequestOptions,
     UserVerificationPolicy,
 };
 
 const DEFAULT_ORIGIN: &str = "http://localhost:3000";
 const DEFAULT_RP_ID: &str = "localhost";
-const ENROLL_CHALLENGE: [u8; 32] = [0x11; 32];
 
-/// WebAuthn assertion in the shape `SignMandate` carries (spec §4, QUESTIONS Q13).
+/// WebAuthn assertion in the shape `SignMandate` carries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PasskeyAssertion {
     /// Base64url credential id, without padding.

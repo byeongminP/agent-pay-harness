@@ -2,7 +2,7 @@
 #
 # Some Cloud Agent VMs drop container-to-container traffic until the host
 # accepts forwarding on the compose bridge. That rule is not part of this
-# repo (QUESTIONS Q118). If processes look healthy but cannot reach Postgres,
+# repo. If processes look healthy but cannot reach Postgres,
 # accept forwarding on the bridge on that machine.
 
 name: agent-pay-harness
@@ -180,7 +180,8 @@ services:
 
   web:
     build:
-      context: ./web
+      context: .
+      dockerfile: web/Dockerfile
     init: true
     restart: unless-stopped
     networks: [harness]

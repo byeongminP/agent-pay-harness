@@ -1,6 +1,6 @@
 //! Host-local Rust services against Docker Postgres.
 //!
-//! Cloud VMs often drop compose bridge traffic (QUESTIONS Q118). Set
+//! Cloud VMs often drop compose bridge traffic. Set
 //! `HARNESS_E2E_LOCAL=1` so the e2e harness runs binaries from `target/debug`
 //! (and `services/store/target/debug`) on localhost instead of containers.
 
@@ -12,7 +12,6 @@ use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 

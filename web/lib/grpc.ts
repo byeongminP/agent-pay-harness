@@ -3,10 +3,24 @@ import "server-only";
 import { lookup } from "dns/promises";
 import * as grpc from "@grpc/grpc-js";
 import * as protoLoader from "@grpc/proto-loader";
+import fs from "fs";
 import path from "path";
 import type { Arm, PurchaseEvent, UiPayload } from "./events";
 
-const definition = protoLoader.loadSync(path.join(process.cwd(), "proto/harness.proto"), {
+// The proto lives at the repo root. Docker copies it to ./proto next to the app;
+// host runs start from web/, so fall back to ../proto. HARNESS_PROTO_PATH overrides.
+function protoPath(): string {
+  const candidates = [
+    process.env.HARNESS_PROTO_PATH,
+    path.join(process.cwd(), "proto/harness.proto"),
+    path.join(process.cwd(), "../proto/harness.proto"),
+  ].filter((p): p is string => Boolean(p));
+  const found = candidates.find((p) => fs.existsSync(p));
+  if (!found) throw new Error(`harness.proto not found; tried ${candidates.join(", ")}`);
+  return found;
+}
+
+const definition = protoLoader.loadSync(protoPath(), {
   keepCase: false,
   longs: String,
   enums: String,

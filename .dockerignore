@@ -1,7 +1,7 @@
-target
 .git
-web/node_modules
-web/.next
 docs/wireframes
 **/*.png
 **/*.pdf
+**/target
+**/node_modules
+**/.next
