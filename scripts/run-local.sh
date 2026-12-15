@@ -9,19 +9,58 @@ LOGS="$ROOT/target/local-logs"
 PIDS="$LOGS/pids"
 PG=postgres://%s:%s@127.0.0.1:5432/harness
 
+PORTS="5432 3000 50051 50152 50053 50054 8081 8082 8083 8084"
+
+# Process handling: no job control / process groups (setpgid fails without a
+# controlling terminal). We record "pid<TAB>match" per service and stop whole
+# process trees by walking `pgrep -P` (works on macOS bash 3.2 and Linux).
+descendants() { # pid -> all descendant pids, one per line
+  local c
+  for c in $(pgrep -P "$1" 2>/dev/null || true); do
+    echo "$c"
+    descendants "$c"
+  done
+}
+
+kill_tree() { # pid
+  local root=$1 all p i alive
+  all="$root $(descendants "$root" | tr '\n' ' ')"
+  for p in $all; do kill -TERM "$p" 2>/dev/null || true; done
+  for i in $(seq 1 50); do # up to ~10s
+    alive=
+    for p in $all; do kill -0 "$p" 2>/dev/null && alive=1; done
+    [[ -z "$alive" ]] && return 0
+    sleep 0.2
+  done
+  for p in $all; do kill -KILL "$p" 2>/dev/null || true; done
+}
+
 down() {
+  local pid match cmd
   if [[ -f "$PIDS" ]]; then
-    # Each line is a process-group id (jobs run under set -m),
-    # so killing -pid also stops children such as next-server.
-    while read -r pid; do kill -- "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true; done <"$PIDS"
+    while IFS=$'\t' read -r pid match; do
+      [[ -n "$pid" ]] || continue
+      cmd=$(ps -o command= -p "$pid" 2>/dev/null || true)
+      # Stale pids file: only kill if the pid still runs what we started.
+      if [[ -n "$cmd" && "$cmd" == *"$match"* ]]; then
+        kill_tree "$pid"
+      fi
+    done <"$PIDS"
     rm -f "$PIDS"
   fi
   docker compose stop postgres >/dev/null 2>&1 || true
+  local busy=() port
+  for port in $PORTS; do
+    if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then busy+=("$port"); fi
+  done
+  if ((${#busy[@]})); then
+    echo "warning: still listening after down: ${busy[*]} (not ours to kill; find with: lsof -nP -iTCP:<port> -sTCP:LISTEN)" >&2
+  fi
 }
 
 check_ports() {
   local busy=()
-  for port in 5432 3000 50051 50152 50053 50054 8081 8082 8083 8084; do
+  for port in $PORTS; do
     if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then busy+=("$port"); fi
   done
   if ((${#busy[@]})); then
@@ -32,7 +71,6 @@ check_ports() {
 
 up() {
   check_ports
-  set -m # job control: every background job gets its own process group (pid == pgid)
   mkdir -p "$LOGS"; : >"$PIDS"
   cargo build --workspace
   cargo build --manifest-path services/store/Cargo.toml
@@ -40,8 +78,8 @@ up() {
   export OTEL_SDK_DISABLED=true
   start() { # name, binary, env...
     local name=$1 bin=$2; shift 2
-    env "$@" "$bin" >"$LOGS/$name.log" 2>&1 &
-    echo $! >>"$PIDS"
+    env "$@" "$bin" </dev/null >"$LOGS/$name.log" 2>&1 & # env execs, so $! is the service itself
+    printf '%s\t%s\n' $! "$bin" >>"$PIDS"
   }
   start store services/store/target/debug/store \
     DATABASE_URL="$(printf "$PG" store_app dev_store)" GRPC_ADDR=127.0.0.1:50054 HTTP_ADDR=127.0.0.1:8084 \
@@ -70,9 +108,14 @@ up() {
   done
   [[ -d web/node_modules ]] || npm ci --prefix web
   npm run build --prefix web
-  INTENT_GRPC_ADDR=127.0.0.1:50051 RUNNER_GRPC_ADDR=127.0.0.1:50053 \
-    npm run start --prefix web >"$LOGS/web.log" 2>&1 &
-  echo $! >>"$PIDS"
+  # Run next directly (no npm wrapper) so the recorded pid is the real server.
+  # next renames its process title to "next-server", so match on "next".
+  (
+    cd web
+    INTENT_GRPC_ADDR=127.0.0.1:50051 RUNNER_GRPC_ADDR=127.0.0.1:50053 \
+      exec node node_modules/next/dist/bin/next start -H 0.0.0.0 -p 3000
+  ) </dev/null >"$LOGS/web.log" 2>&1 &
+  printf '%s\t%s\n' $! next >>"$PIDS"
   echo "stack up: http://localhost:3000  (logs: $LOGS, stop: scripts/run-local.sh down)"
 }
 
