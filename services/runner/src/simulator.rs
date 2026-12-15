@@ -7,7 +7,7 @@ use crate::error::RunnerError;
 use crate::intent::IntentClient;
 use crate::llm::{LlmClient, LlmLimits};
 use crate::purchase::{run_purchase, PurchaseJob, PurchaseOutcome};
-use crate::scripted::{paired_cases, scenario_sequence, stratified_counts, AgentKind, Scenario};
+use crate::scripted::{paired_cases, PlannedRun, scenario_sequence, stratified_counts, AgentKind, Scenario};
 use futures::stream::{self, StreamExt};
 use crate::store::StoreClient;
 use core_types::{Arm, RequestId, CANONICAL_RUNS};
@@ -127,27 +127,44 @@ pub async fn drive(
     request: &LoadRequest,
 ) -> RunProgress {
     let plan = scenario_sequence(request.seed, request.runs);
-    let workers = load_workers();
-    // Purchases run through a bounded pool. Each run's scenario and arm are fixed by
-    // the seeded plan, so the aggregate does not depend on completion order.
+    // The pool's unit of work is a case: the plan is (case k arm A, case k arm B)
+    // pairs, and both arms of a case run concurrently (join!). LOAD_WORKERS counts
+    // concurrent purchases, so the pool runs workers / 2 cases at once (min 1) and
+    // total concurrency stays what it was. Results are keyed by plan index, so the
+    // aggregate does not depend on completion order.
+    let cases: Vec<Vec<PlannedRun>> = plan.chunks(2).map(<[PlannedRun]>::to_vec).collect();
+    let case_workers = (load_workers() / 2).max(1);
     let mut done: BTreeMap<usize, PurchaseOutcome> = BTreeMap::new();
-    let mut results = stream::iter(plan.into_iter().enumerate())
-        .map(|(index, planned)| async move {
-            (
-                index,
-                run_one(intent, store, request, planned.case, planned.scenario, planned.arm).await,
-            )
-        })
-        .buffer_unordered(workers);
-    while let Some((index, outcome)) = results.next().await {
-        done.insert(index, outcome);
-        // Persist after every run so the UI bar tracks completed/total.
+    let mut results = stream::iter(cases.into_iter().enumerate())
+        .map(|(case_index, pair)| run_case(intent, store, request, case_index, pair))
+        .buffer_unordered(case_workers);
+    while let Some((case_index, out_a, out_b)) = results.next().await {
+        done.insert(case_index * 2, out_a);
+        done.insert(case_index * 2 + 1, out_b);
+        // Persist after every case so the bar and both arm counters advance together.
         let progress = progress_from(&done, false);
         if let Err(err) = db.save_progress(run_id, &progress).await {
             tracing::warn!(run_id = %run_id, error = %err, "could not save load progress");
         }
     }
     progress_from(&done, true)
+}
+
+/// One case: its arm A and arm B purchases run concurrently.
+async fn run_case(
+    intent: &IntentClient,
+    store: &StoreClient,
+    request: &LoadRequest,
+    case_index: usize,
+    pair: Vec<PlannedRun>,
+) -> (usize, PurchaseOutcome, PurchaseOutcome) {
+    let (a, b) = (pair[0], pair[1]);
+    debug_assert!(a.arm == Arm::A && b.arm == Arm::B && a.case == b.case);
+    let (out_a, out_b) = futures::join!(
+        run_one(intent, store, request, a.case, a.scenario, a.arm),
+        run_one(intent, store, request, b.case, b.scenario, b.arm),
+    );
+    (case_index, out_a, out_b)
 }
 
 fn load_workers() -> usize {

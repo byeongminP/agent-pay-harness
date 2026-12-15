@@ -364,7 +364,6 @@ button:focus-visible, .input input:focus-visible { outline: calc(2 * var(--u)) s
   font-weight: 500;
 }
 .run.off { background: rgba(28, 28, 30, 0.35); cursor: default; }
-.done { font-size: calc(12.5 * var(--u)); color: #6b7280; }
 .prog { flex: 1; height: calc(4 * var(--u)); border-radius: calc(2 * var(--u)); background: rgba(0, 0, 0, 0.07); overflow: hidden; }
 .prog i { display: block; height: 100%; width: 0; background: #1c1c1e; border-radius: calc(2 * var(--u)); opacity: 0.8; transition: width 0.3s ease-out; }
 .progrow { display: flex; align-items: center; gap: calc(12 * var(--u)); margin-top: calc(18 * var(--u)); }

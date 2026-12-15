@@ -47,7 +47,6 @@ export type LoadSnapshot = {
   unprotectedMeta: string;
   protectedMeta: string;
   rows: ScenarioRow[];
-  runsLabel?: string;
   runId?: string;
   /** Runs finished so far and the run total; set for live runs only. */
   completed?: number;

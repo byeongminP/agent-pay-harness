@@ -41,7 +41,6 @@ export function LoadTest({
             <PlayIcon />
             Run
           </button>
-          {load.runsLabel && !running ? <div className="done">{load.runsLabel}</div> : null}
         </div>
         {load.live && load.total ? <LoadProgress done={load.completed ?? 0} total={load.total} /> : null}
         {notice ? <p className="load-notice">{notice}</p> : null}
